@@ -16,7 +16,7 @@ npm install @terajs/renderer-ssr
 
 - `renderToString(component, context)`
 - `renderToStream(component, context)`
-- `executeServerRoute(options)`
+- `executeServerRoute(routes, target, options?)`
 
 ## SSR context and result types
 
@@ -40,6 +40,8 @@ Important public types include:
 
 ## Notes
 
+- Route modules can export `setup(context)`. Compiled pages read `props.data`, `props.route`, `props.params`, `props.query`, and `props.hash`. Explicit `options.props` override these defaults. The same route values remain directly available on the setup context, alongside the server-only `server` field.
+- Layouts receive the rendered page through their default slot and the existing `children` binding.
 - Pair with `@terajs/router` for route definitions and route loading contracts.
 - Pair with `@terajs/renderer-web` for client hydration.
 - Keep request/response transport logic in adapter layers where possible.

@@ -123,7 +123,7 @@ function createComponentRegistry(ctx) {
 
 export let ir = ${JSON.stringify(ir, null, 2)};
 
-export { __ssfc };
+export { __ssfc, __ssfc as setup };
 
 const Comp = component(
   {

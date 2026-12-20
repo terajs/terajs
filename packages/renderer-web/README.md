@@ -40,5 +40,7 @@ mount(App, root);
 ## Notes
 
 - Hydration expects server-rendered markup and consumes matching nodes in place.
+- `createRouteView` offers a route snapshot only to its first render attempt. A different URL, a failure, or an interrupted load does not leave it available for later navigation.
+- `Link` prefetch is speculative. A failed request leaves the current page alone and lets the next hover, focus, touch, or navigation try again.
 - Browser-specific integrations stay in this package, not in runtime-neutral layers.
 - `defineCustomElement()` is useful when you want to cross framework boundaries with browser-native custom elements.

@@ -24,6 +24,35 @@ function route(overrides: Partial<RouteDefinition>): RouteDefinition {
 }
 
 describe("executeServerRoute", () => {
+  it("keeps direct setup bindings and caller props separate from request state", async () => {
+    const props = Object.freeze({ label: "Custom", data: "provided" });
+    const serverContext = { locals: { tenant: "internal" } };
+    const result = await executeServerRoute([route({
+      id: "report",
+      path: "/reports/:id",
+      component: async () => ({
+        load: () => "loaded",
+        setup: ({ props, data, server }: { props: Record<string, unknown>; data: string; server: unknown }) => {
+          expect(server).toBe(serverContext);
+          expect(props).not.toHaveProperty("server");
+          expect(props.params).toEqual({ id: "7" });
+          return { title: `${props.label}:${props.data}:${data}` };
+        },
+        ir: {
+          filePath: "/pages/report.tera",
+          template: [{ type: "interp", expression: "title" }],
+          meta: {},
+          route: null
+        }
+      })
+    })], "/reports/7", { props, serverContext });
+
+    if (result.type !== "success") throw new Error("Expected success result");
+    expect(result.ssr.html).toMatch(/^Custom:provided:loaded/);
+    expect(result.ssr.html).not.toContain("internal");
+    expect(result.snapshot.data).toBe("loaded");
+  });
+
   it("loads a route, resolves metadata, and renders SSR output from IR", async () => {
     const result = await executeServerRoute([
       route({

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compiled pages and layouts can now render loader values on the server using the same route props and default slot as the browser.
+- Restricted route snapshots to the initial render attempt. Failed link prefetches can retry on a later interaction without an unhandled rejection.
 - Nested pages now display fresh data after route invalidation, query changes, and hash changes without remounting unchanged layouts.
 - Fixed stale route failures overwriting newer pages. Retry now applies only to the failed load, and nested pages recover after a loading or error screen replaces their layout.
 - Preserved configured middleware and route settings when a page overrides only some fields. Vite now builds its route module from the shared manifest.

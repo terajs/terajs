@@ -360,7 +360,8 @@ export function createRouteView<TData = unknown>(
       (loaded, depth, outletsUsed) =>
         renderLoadedBranchComponent(router, loaded, depth, outletController, outletsUsed)
     );
-    let hydrationSnapshot = options.hydrationSnapshot ?? readHydrationPayload().routeSnapshot as RouteHydrationSnapshot<TData> | undefined;
+    let initialSnapshot = options.hydrationSnapshot ??
+      readHydrationPayload().routeSnapshot as RouteHydrationSnapshot<TData> | undefined;
 
     const clearRoot = (root: HTMLElement) => {
       try {
@@ -390,6 +391,10 @@ export function createRouteView<TData = unknown>(
       target = match?.fullPath ?? router.history.getLocation()
     ) => {
       const previousMatch = lastRenderedMatch;
+
+      // Only the first render can hydrate, even if it misses, fails or is interrupted.
+      const hydrationSnapshot = initialSnapshot;
+      initialSnapshot = undefined;
 
       // Each attempt owns its signal, even if a loader settles after being aborted.
       const previousAbort = currentAbort;
@@ -428,10 +433,6 @@ export function createRouteView<TData = unknown>(
         const loaded = await loadRouteMatch<TData>(match, { signal, hydrationSnapshot });
         if (signal.aborted) {
           return;
-        }
-
-        if (hydrationSnapshot?.to === match.fullPath) {
-          hydrationSnapshot = undefined;
         }
 
         if (options.applyMeta !== false) {

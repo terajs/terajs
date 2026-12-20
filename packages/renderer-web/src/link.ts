@@ -109,7 +109,10 @@ export function Link(props: LinkProps): Node {
     }
 
     hasPrefetched = true;
-    void prefetchRoute(router, to);
+    void prefetchRoute(router, to).catch(() => {
+      // A speculative load must not fail the current page or prevent a later attempt.
+      hasPrefetched = false;
+    });
   };
 
   const resolveClassName = () => {

@@ -184,6 +184,43 @@ describe("Link", () => {
     unmount(root);
   });
 
+  it("keeps a failed prefetch local and retries on the next interaction", async () => {
+    const load = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue("ready");
+    const router = createRouter([
+      route({}),
+      route({
+        id: "docs",
+        path: "/docs",
+        component: async () => ({
+          default: ({ data }: { data: string }) => document.createTextNode(data),
+          load
+        })
+      })
+    ]);
+    const root = document.createElement("div");
+    const view = document.createElement("div");
+    await router.start();
+    mount(createRouteView(router, { autoStart: false }), view);
+    mount(() => Link({ router, to: "/docs", prefetch: true, children: "Docs" }), root);
+    try {
+      const anchor = root.querySelector("a")!;
+      anchor.dispatchEvent(new MouseEvent("mouseenter"));
+      await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+      expect(view.textContent).toBe("home");
+      expect(router.getCurrentRoute()?.fullPath).toBe("/");
+
+      anchor.dispatchEvent(new FocusEvent("focus"));
+      anchor.dispatchEvent(new Event("touchstart"));
+      await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+      anchor.click();
+      await vi.waitFor(() => expect(view.textContent).toBe("ready"));
+      expect(load).toHaveBeenCalledTimes(2);
+    } finally {
+      unmount(view);
+      unmount(root);
+    }
+  });
+
   it("keeps a guarded link pending until navigation is allowed, without speculative imports", async () => {
     let releaseGuard: (() => void) | undefined;
     const load = vi.fn(() => "docs");

@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createMemoryHistory,
+  createRouteHydrationSnapshot,
   createRouter,
+  loadRouteMatch,
   type RouteDefinition,
   type RouteModule
 } from "@terajs/router";
@@ -75,6 +77,42 @@ describe("route view recovery", () => {
     expect(error).toHaveBeenCalledTimes(1);
     return { router, retry: error.mock.calls[0][0].retry };
   }
+
+  it("discards a snapshot when the first page has a different query", async () => {
+    const load = vi.fn().mockReturnValueOnce("server").mockReturnValue("fresh");
+    const pages = [page("reports", "/reports", load)];
+    const match = createRouter(pages).resolve("/reports?page=1")!;
+    const hydrationSnapshot = createRouteHydrationSnapshot(await loadRouteMatch(match));
+    const router = await start("/reports?page=2", pages, { hydrationSnapshot });
+    expect(root.textContent).toBe("fresh");
+
+    await router.navigate("/reports?page=1");
+    await flush();
+    expect(root.textContent).toBe("fresh");
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not replay a snapshot when returning to an interrupted initial load", async () => {
+    const load = vi.fn().mockReturnValueOnce("server").mockReturnValue("fresh");
+    const reports = page("reports", "/reports", load);
+    const pages = [reports, page("home", "/")];
+    const match = createRouter(pages).resolve("/reports")!;
+    const hydrationSnapshot = createRouteHydrationSnapshot(await loadRouteMatch(match));
+    const pending = Promise.withResolvers<unknown>();
+    const component = reports.component;
+    reports.component = vi.fn(component).mockReturnValueOnce(pending.promise);
+    const router = await start("/reports", pages, { hydrationSnapshot });
+
+    await router.navigate("/");
+    await flush();
+    expect(root.textContent).toBe("home");
+    await router.navigate("/reports");
+    await flush();
+    pending.resolve(await component());
+    await flush();
+    expect(root.textContent).toBe("fresh");
+    expect(load).toHaveBeenCalledTimes(2);
+  });
 
   it("ignores late failures from an aborted load after the next page is visible", async () => {
     const debug = vi.spyOn(Debug, "emit");
