@@ -1,13 +1,19 @@
 # Changelog
 
-## Unreleased
+## 1.5.0
 
+- Added component-scoped `provide(value)` and `use(ProviderComponent)` alongside keyed `provide` and `inject`. Consumers resolve the nearest matching ancestor across loops, conditional branches, and route outlets.
+- Preserved pending edits when multiple queues share an atomic storage adapter. Flushing one tab's edits no longer removes another tab's changes or a newer replacement.
+- Added SignalR access token and connection options, connection state, and opt-in event and connection listeners. Existing subscribers still receive only resource invalidations.
+- Compiled `.tera` route loaders can use local helpers outside component setup. Access to component state from a loader now reports a compile-time error.
 - Compiled pages and layouts can now render loader values on the server using the same route props and default slot as the browser.
+- Isolated prefetched data and modules per router. Guarded routes skip prefetch, parent middleware runs before child middleware, and redirect loops stop on a repeated destination.
+- Fixed default child matching at the parent's URL and resolved each enclosing layout once for route files with or without a leading slash.
 - Restricted route snapshots to the initial render attempt. Failed link prefetches can retry on a later interaction without an unhandled rejection.
 - Nested pages now display fresh data after route invalidation, query changes, and hash changes without remounting unchanged layouts.
 - Fixed stale route failures overwriting newer pages. Retry now applies only to the failed load, and nested pages recover after a loading or error screen replaces their layout.
 - Preserved configured middleware and route settings when a page overrides only some fields. Vite now builds its route module from the shared manifest.
-- Updated the CLI and new projects to Vite 8.4.4. The app and plugin also accept patched Vite 8.1, 8.2, and 8.3 releases.
+- Updated the CLI and new projects to Vite 8.4.4. The app and plugin now require a patched Vite release matching `~8.1.7 || ~8.2.5 || ^8.3.7` when using Vite.
 - Fixed watcher cancellation during batches and effect cleanup on disposal or failed setup. Nested effects stop before cleanup callbacks can trigger more updates.
 - Reduced production overhead for writes with one ordinary subscriber and avoided duplicate dependency tracking for repeated reads. Explicit batches and computed propagation still use the existing scheduler.
 

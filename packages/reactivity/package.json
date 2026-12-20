@@ -1,6 +1,6 @@
 {
   "name": "@terajs/reactivity",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Terajs fine-grained reactivity engine",
   "type": "module",
   "main": "dist/index.js",
@@ -21,7 +21,7 @@
     }
   },
   "dependencies": {
-    "@terajs/shared": "^1.1.1"
+    "@terajs/shared": "^1.1.2"
   },
   "publishConfig": {
     "access": "public"

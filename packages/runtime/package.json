@@ -1,6 +1,6 @@
 {
   "name": "@terajs/runtime",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -12,9 +12,9 @@
     }
   },
   "dependencies": {
-    "@terajs/reactivity": "^1.1.1",
-    "@terajs/shared": "^1.1.1",
-    "@terajs/sfc": "^1.0.8"
+    "@terajs/reactivity": "^1.1.2",
+    "@terajs/shared": "^1.1.2",
+    "@terajs/sfc": "^1.1.1"
   },
   "license": "Apache-2.0",
   "repository": {
