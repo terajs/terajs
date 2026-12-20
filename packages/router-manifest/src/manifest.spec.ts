@@ -41,6 +41,55 @@ describe("buildRouteManifest", () => {
     expect(manifest[0].middleware).toEqual(["auth"]);
   });
 
+  it.each([
+    "src/features/tools/Editor.tera",
+    "/src/features/tools/Editor.tera",
+    "src\\features\\tools\\Editor.tera",
+    "\\src\\features\\tools\\Editor.tera"
+  ])("resolves the root and each enclosing layout once for %s", (filePath) => {
+    const parent = "/src/pages/tools/index.tera";
+    const layouts = [
+      "/src/pages/layout.tera",
+      "src/features/layout.tera",
+      "/src/features/tools/layout.tera"
+    ];
+    const [route] = buildRouteManifest(
+      [...layouts, parent, filePath].map(path => ({ filePath: path, source: pageSource })),
+      {
+        routeConfigs: [{
+          filePath: parent, path: "/tools",
+          children: [{ filePath, path: "edit" }]
+        }]
+      }
+    );
+
+    const child = route.children?.[0];
+    expect(child).toMatchObject({ filePath, path: "edit" });
+    expect(child?.layouts.map(layout => layout.filePath)).toEqual(layouts);
+    expect(route.layouts.map(layout => layout.id)).toEqual(["root"]);
+  });
+
+  it.each(["pages", "routes"])("supports a top-level %s directory with either prefix", (dir) => {
+    const [route] = buildRouteManifest([
+      { filePath: `${dir}/layout.tera`, source: pageSource },
+      { filePath: `${dir}/team/layout.tera`, source: pageSource },
+      { filePath: `/${dir}/team/index.tera`, source: pageSource }
+    ]);
+    expect(route.layouts.map(layout => layout.id)).toEqual(["root", "team"]);
+  });
+
+  it("keeps a network layout distinct from the same project-relative directory", () => {
+    const network = "\\\\host\\share\\layout.tera";
+    const local = "host/share/layout.tera";
+    const [route] = buildRouteManifest([
+      { filePath: "/src/pages/layout.tera", source: pageSource },
+      { filePath: network, source: pageSource },
+      { filePath: local, source: pageSource },
+      { filePath: "//host/share/detail.tera", source: pageSource }
+    ]);
+    expect(route.layouts.map(layout => layout.filePath)).toEqual(["/src/pages/layout.tera", network]);
+  });
+
   it("preserves explicit route path overrides while attaching file layouts", () => {
     const manifest = buildRouteManifest([
       {
