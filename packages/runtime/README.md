@@ -82,6 +82,8 @@ const localFirst = createLocalFirstProfile({
 
 Profiles fail closed for unsafe combinations, such as secret or financial data being assigned to `localStorage`. OPFS requires a durable adapter with atomic `updateItem()` support so file manifests remain recoverable and concurrent writers cannot lose entries. The built-in IndexedDB adapter provides that capability. Queues should store intents and manifests; larger file bytes should live in an app-selected bucket such as OPFS or a custom adapter.
 
+For a queue shared by tabs, use `profile.queueStorage()` with IndexedDB or another adapter with atomic `updateItem()`. Each instance keeps its own view; reopen the queue to load edits added by other writers. A flush preserves unrelated edits and newer versions of in-flight work. This protects stored changes, not exclusive delivery: if two instances already loaded the same edit they can both start its handler. Use the handler's `idempotencyKey` for retry-safe delivery. Adapters without atomic updates require one writer per key.
+
 ## Server-function transport example
 
 ```ts

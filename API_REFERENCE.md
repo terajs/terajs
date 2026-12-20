@@ -310,7 +310,12 @@ Built-in runtime components include `Portal(props)` and `Suspense(props)`.
 - `createOPFSBucket({ directory?, manifestAdapter, manifestKey? })`
 
 These are shipped local-first runtime primitives, not app-specific conventions.
-Queue mutations and persistence are serialized, and queue creation rejects when durable hydration fails. Manifest adapters must implement atomic `updateItem()` operations; OPFS additionally requires manifest storage marked as durable. The built-in IndexedDB adapter satisfies both requirements.
+
+Each queue serializes its own persistence operations and rejects creation if hydration fails. For multiple writers sharing a key, `createMutationQueueStorage` uses the adapter's atomic `updateItem()` when available. Custom `MutationQueueStorage.update(change)` must run the synchronous change against the latest queue in one transaction and resolve with the committed entries. Storage with only `load` and `save` supports a single writer per key.
+
+An instance flushes eligible edits it loaded or enqueued. Delivery runs outside the transaction; results apply only to the same edit and attempt. A replacement or merge gets a new storage revision, separate from the delivery idempotency key. Explicit `clear()` removes the entire shared queue.
+
+Manifest adapters must implement atomic `updateItem()` operations; OPFS additionally requires manifest storage marked as durable. The built-in IndexedDB adapter satisfies both requirements.
 
 ### 3.5 Hydration helpers
 
