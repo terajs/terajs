@@ -9,8 +9,7 @@
  * - typed debug events
  */
 
-import { currentEffect } from "./deps.js";
-import type { ReactiveEffect } from "./deps.js";
+import { currentEffect, trackDependency, type ReactiveEffect } from "./deps.js";
 import { notifyEffects } from "./effect.js";
 import { debugInstrumentationEnabled, getProductionMetadataPlaceholder } from "./debugRuntime.js";
 
@@ -119,11 +118,7 @@ export function signal<T>(
   const sig = function () {
     // Track dependency if inside an effect
     if (currentEffect) {
-      sig._dep.add(currentEffect);
-
-      if (!currentEffect.deps.includes(sig._dep)) {
-        currentEffect.deps.push(sig._dep);
-      }
+      trackDependency(sig._dep, currentEffect);
 
       // Add to dependency graph: effect RID -> signal RID
       const from = (currentEffect as any)._meta?.rid as string | undefined;

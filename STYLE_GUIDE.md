@@ -271,13 +271,19 @@ Use:
 
 - `signal()` for local state  
 - `state()` when explicit getter/setter state is clearer
-- `provide()` / `inject()` for dependency injection
+- props for direct parent-to-child input
+- `provide(value)` / `use(ProviderComponent)` for deep component-owned state and actions
+- keyed `provide(key, value)` / `inject(key)` for reusable library contexts
 - `createResource()` and `createAction()` for async state flows
 
 Avoid:
 
 - global singletons unless intentional  
 - prop drilling through many layers  
+
+Keep a component scope cohesive: expose the small set of reactive values and commands that deep
+descendants need. Resolve it once during setup and use the returned signals directly; do not call
+`use()` repeatedly inside effects or event handlers.
 
 ---
 

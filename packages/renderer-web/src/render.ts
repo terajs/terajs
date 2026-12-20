@@ -14,15 +14,10 @@
  */
 
 import { insert, clear } from "./dom.js";
-import {
-    createComponentContext,
-    setCurrentContext,
-    getCurrentContext,
-} from "@terajs/runtime";
 import type { ComponentContext } from "@terajs/runtime";
 import { template, type TemplateFn } from "./template.js";
 import { emitRendererDebug } from "./debug.js";
-import { inheritRouteOutletRenderContext } from "./routeOutletContext.js";
+import { createRenderContext, renderInContext } from "./renderContext.js";
 
 // AST to JSX adapter
 import { renderAst } from "./astToJsx.js";
@@ -110,24 +105,37 @@ export function renderComponent(
     props?: any,
     options: RenderComponentOptions = {}
 ): RenderResult {
-    const ctx = createComponentContext();
-    const prev = getCurrentContext();
-    ctx.errorBoundary = prev?.errorBoundary;
-    inheritRouteOutletRenderContext(prev, ctx);
+    const ctx = createRenderContext(component);
     options.prepareContext?.(ctx);
 
     emitRendererDebug("component:render:start", () => ({
         component,
         props,
-        parentContext: prev
+        parentContext: ctx.parent
     }));
 
-    setCurrentContext(ctx);
+    const node = renderInContext(ctx, () => {
+        const output = renderOutput(component, component(props), ctx);
+        if (process.env.NODE_ENV !== "production") {
+            attachComponentIdentity(output, ctx);
+        }
+        return output;
+    });
 
-    const out = component(props);
+    emitRendererDebug("component:render:end", () => ({
+        component,
+        node,
+        context: ctx
+    }));
 
-    let node: Node;
+    return { node, ctx };
+}
 
+function renderOutput(
+    component: FrameworkComponent,
+    out: ReturnType<FrameworkComponent>,
+    ctx: ComponentContext
+): Node {
     // AST support
     if (isAst(out)) {
         emitRendererDebug("component:render:template", () => ({
@@ -142,14 +150,14 @@ export function renderComponent(
             return jsx;                      // JSX -> DOM happens in template()
         };
 
-        node = template(fn);
+        return template(fn);
     }
     else if (isDomNode(out)) {
         emitRendererDebug("component:render:static", () => ({
             component,
             node: out
         }));
-        node = out;
+        return out;
     }
     else if (typeof out === "function") {
         emitRendererDebug("component:render:template", () => ({
@@ -157,7 +165,7 @@ export function renderComponent(
             templateFn: out
         }));
 
-        node = template(out);
+        return template(out);
     }
     else {
         const componentName = describeComponentName(component);
@@ -172,21 +180,6 @@ export function renderComponent(
 
         throw new Error(`Invalid component return value for ${componentName} (${returnType}).`);
     }
-
-    if (process.env.NODE_ENV !== "production") {
-        attachComponentIdentity(node, ctx);
-    }
-
-    // Restore previous context AFTER template() has run
-    setCurrentContext(prev);
-
-    emitRendererDebug("component:render:end", () => ({
-        component,
-        node,
-        context: ctx
-    }));
-
-    return { node, ctx };
 }
 
 function describeComponentName(component: FrameworkComponent): string {

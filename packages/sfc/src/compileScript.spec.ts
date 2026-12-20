@@ -219,6 +219,31 @@ describe("compileScript (dependency‑free analyzer)", () => {
     expect(setupSegment).toContain("return import(\"./helpers.js\")");
   });
 
+  it("hoists an async route loader outside component setup", () => {
+    const compiled = compileScript(`
+      export async function load({ params }) {
+        return { id: params.id };
+      }
+      const title = "Migration";
+    `);
+
+    expect(compiled.moduleCode).toContain("export async function load({ params })");
+    expect(compiled.setupCode).not.toContain("export async function load");
+    expect(compiled.setupCode).toContain('const title = "Migration";');
+    expect(compiled.exposed).toEqual(["title"]);
+  });
+
+  it("hoists a const route loader outside component setup", () => {
+    const compiled = compileScript(`
+      export const load = async ({ pathname }) => ({ pathname });
+      const ready = true;
+    `);
+
+    expect(compiled.moduleCode).toContain("export const load = async");
+    expect(compiled.setupCode).not.toContain("export const load");
+    expect(compiled.exposed).toEqual(["ready"]);
+  });
+
   it("annotates reactive declarations with inferred variable names", () => {
     const raw = `
       const count = signal(0)

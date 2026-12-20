@@ -91,6 +91,7 @@ function createBranchContext(owner: ComponentContext | null): ComponentContext {
   }
 
   branch.errorBoundary = owner.errorBoundary;
+  branch.parent = owner;
   branch.route = owner.route;
   branch.meta = owner.meta;
   branch.ai = owner.ai;

@@ -19,13 +19,24 @@ import { invalidateResources, setServerFunctionTransport } from "@terajs/runtime
 const hub = await createSignalRHubTransport({
   url: "https://api.example.com/chat-hub",
   autoConnect: true,
-  retryPolicy: "exponential"
+  retryPolicy: "exponential",
+  accessTokenFactory: async () => {
+    const response = await fetch("/api/realtime/token", { credentials: "include" });
+    if (!response.ok) throw new Error("Could not obtain a realtime token.");
+    return response.text();
+  }
 });
 
-hub.subscribe((message) => {
-  if (message.type === "invalidate") {
-    void invalidateResources(message.keys);
-  }
+const stopInvalidations = hub.subscribe(({ keys }) => {
+  void invalidateResources(keys);
+});
+
+const stopEvents = hub.subscribeEvents(({ event, payload }) => {
+  console.log(event, payload);
+});
+
+const stopConnection = hub.subscribeConnection(({ state }) => {
+  console.log(state);
 });
 
 setServerFunctionTransport(hub);
@@ -33,12 +44,17 @@ setServerFunctionTransport(hub);
 
 ## Transport shape
 
-The created transport implements the runtime `ServerFunctionTransport` contract and also exposes:
+The original `HubTransport` contract is unchanged: `invoke()`, `connect()`, `disconnect()`, `isConnected()` and `subscribe(listener)`. Subscribers receive only `{ type: "invalidate", keys }` from `terajs:invalidate`.
 
-- `connect()`
-- `disconnect()`
-- `isConnected()`
-- `subscribe(listener)`
+`createSignalRHubTransport()` returns a `SignalRHubTransport` with three additional methods:
+
+- `subscribeEvents(listener)` receives `terajs:event` messages with an event name, optional version and opaque payload. Use `applicationEvent` to change the wire event name.
+- `subscribeConnection(listener)` receives future connection changes, including reconnects. Use `autoConnect: false` and subscribe before calling `connect()` to observe the initial connection.
+- `connectionState()` returns the current state: `connected`, `reconnecting` or `disconnected`.
+
+Each subscription returns its own unsubscribe function. Calling one leaves the other subscriptions active.
+
+Use `connectionOptions` for additional SignalR HTTP connection options. `accessTokenFactory` is also available as a top-level option for Azure SignalR negotiation and token renewal. Tera does not interpret application payloads or make them authoritative.
 
 ## Diagnostics
 

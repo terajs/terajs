@@ -282,9 +282,47 @@ const App = component({ name: "App" }, () => () => {
 - `onUpdated(fn)`
 - `onUnmounted(fn)`
 
-### 3.3 Context / dependency injection
+### 3.3 Component scopes and dependency injection
 
-Current context APIs are explicit and low-level:
+Use props for direct parent-to-child data. For state and actions shared with deep descendants,
+the owning component can provide one automatic scope and descendants resolve it by component
+identity:
+
+```ts
+interface WorkspaceScope {
+  activeStep: Signal<string>;
+  navigate(step: string): void;
+}
+
+const WorkspaceShell = component<WorkspaceProps, WorkspaceScope>(
+  { name: "WorkspaceShell" },
+  (props) => {
+    const activeStep = signal("connect");
+    provide({
+      activeStep,
+      navigate(step) {
+        activeStep.set(step);
+        props.router.navigate(`/workspace/${step}`);
+      }
+    });
+
+    return () => renderWorkspace();
+  }
+);
+
+const WorkspaceAction = component({ name: "WorkspaceAction" }, () => {
+  const workspace = use(WorkspaceShell);
+  return () => renderAction(workspace.activeStep(), workspace.navigate);
+});
+```
+
+- `provide(value)` registers one automatic scope for the active component instance.
+- `use(ProviderComponent)` resolves the nearest matching ancestor by function identity.
+- `ProvidingComponent<Provided, Props?, Output?>` describes a component with a typed scope.
+- `ProvidedBy<Component>` extracts that scope type.
+- Missing providers and duplicate automatic scopes fail closed.
+
+For library contexts that are not owned by one component identity, use keyed dependency injection:
 
 - `createComponentContext()`
 - `getCurrentContext()`
@@ -310,7 +348,12 @@ Built-in runtime components include `Portal(props)` and `Suspense(props)`.
 - `createOPFSBucket({ directory?, manifestAdapter, manifestKey? })`
 
 These are shipped local-first runtime primitives, not app-specific conventions.
-Queue mutations and persistence are serialized, and queue creation rejects when durable hydration fails. Manifest adapters must implement atomic `updateItem()` operations; OPFS additionally requires manifest storage marked as durable. The built-in IndexedDB adapter satisfies both requirements.
+
+Each queue serializes its own persistence operations and rejects creation if hydration fails. For multiple writers sharing a key, `createMutationQueueStorage` uses the adapter's atomic `updateItem()` when available. Custom `MutationQueueStorage.update(change)` must run the synchronous change against the latest queue in one transaction and resolve with the committed entries. Storage with only `load` and `save` supports a single writer per key.
+
+An instance flushes eligible edits it loaded or enqueued. Delivery runs outside the transaction; results apply only to the same edit and attempt. A replacement or merge gets a new storage revision, separate from the delivery idempotency key. Explicit `clear()` removes the entire shared queue.
+
+Manifest adapters must implement atomic `updateItem()` operations; OPFS additionally requires manifest storage marked as durable. The built-in IndexedDB adapter satisfies both requirements.
 
 ### 3.5 Hydration helpers
 
@@ -417,8 +460,13 @@ This is where resolved route `meta` and `ai` can feed browser head updates and d
 - `loadRouteMatch(match, options?)`
 - `prefetchRouteMatch(match)`
 - `prefetchRoute(router, target)`
-- `clearPrefetchedRouteMatches()`
+- `clearPrefetchedRouteMatches(target?: string, router?: Router)`
 - `createRouteHydrationSnapshot(loaded)`
+
+Prefetches are scoped to the router and full path. Without a router, clearing
+applies across scopes. `prefetchRoute` returns `null` for missing or guarded
+targets; `prefetchRouteMatch` rejects guarded matches. Navigation runs parent
+middleware before child middleware. See the [router guide](packages/router/README.md#prefetch-and-middleware).
 
 ### 5.3 Route metadata resolution
 

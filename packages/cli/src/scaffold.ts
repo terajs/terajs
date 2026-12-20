@@ -23,30 +23,25 @@ const CLI_ROOT = join(dirname(MODULE_PATH), "..");
 const CLI_ASSETS_DIR = join(CLI_ROOT, "assets");
 const FRAMEWORK_VERSION_SOURCE_PACKAGE = "@terajs/vite-plugin";
 
-function readScaffoldVersionRange(): string {
+function readScaffoldVersions(): { framework: string; vite: string } {
+  const fallback = { framework: "^1.0.0", vite: "^8.4.4" };
   try {
     const manifest = JSON.parse(readFileSync(join(CLI_ROOT, "package.json"), "utf8")) as {
       dependencies?: Record<string, string>;
       version?: string;
     };
 
-    const frameworkVersionRange = manifest.dependencies?.[FRAMEWORK_VERSION_SOURCE_PACKAGE]?.trim();
-
-    if (typeof frameworkVersionRange === "string" && frameworkVersionRange.length > 0) {
-      return frameworkVersionRange;
-    }
-
-    if (typeof manifest.version === "string" && manifest.version.trim().length > 0) {
-      return `^${manifest.version.trim()}`;
-    }
+    return {
+      framework: manifest.dependencies?.[FRAMEWORK_VERSION_SOURCE_PACKAGE]?.trim()
+        || (manifest.version?.trim() ? `^${manifest.version.trim()}` : fallback.framework),
+      vite: manifest.dependencies?.vite?.trim() || fallback.vite
+    };
   } catch {
-    // Fall through to the fallback range below.
+    return fallback;
   }
-
-  return "^1.0.0";
 }
 
-const TERAJS_VERSION = readScaffoldVersionRange();
+const { framework: TERAJS_VERSION, vite: VITE_VERSION } = readScaffoldVersions();
 const APP_FACADE_PACKAGE = "@terajs/app";
 
 const HUB_DEFAULT_URLS: Record<ScaffoldHubType, string> = {
@@ -96,7 +91,7 @@ function createPackageJson(name: string, hubType?: ScaffoldHubType): string {
       ...(hubType ? HUB_DEPENDENCIES[hubType] : {})
     },
     devDependencies: {
-      "vite": "^8.0.0"
+      "vite": VITE_VERSION
     }
   }, null, 2);
 }

@@ -1,17 +1,10 @@
-import { Debug } from "@terajs/shared";
+import { Debug, type RouteOverride } from "@terajs/shared";
 import { parseSFC, type ParsedSFC } from "@terajs/sfc";
 import type { RouteDefinition, RouteLayoutDefinition } from "@terajs/router";
 import { buildRouteFromSFC } from "./builder.js";
 
-export interface RouteConfigInput {
+export interface RouteConfigInput extends RouteOverride {
   filePath: string;
-  path?: string;
-  layout?: string;
-  mountTarget?: string;
-  middleware?: string | string[];
-  prerender?: boolean;
-  hydrate?: RouteDefinition["hydrate"];
-  edge?: boolean;
   children?: RouteConfigInput[];
 }
 
@@ -35,53 +28,32 @@ function createComponentLoader(filePath: string): () => Promise<unknown> {
   return () => import(/* @vite-ignore */ filePath);
 }
 
-function getRouteRootInfo(filePath: string): {
-  root: string;
-  relativePath: string;
-} {
-  const normalized = normalizeFilePath(filePath);
-  const match = normalized.match(/^(.*\/)(pages|routes)\/(.*)$/);
+function getLayoutDirectory(filePath: string): string {
+  const relative = normalizeFilePath(filePath).replace(/^(?:.*\/)?(?:pages|routes)\//, "");
+  const lastSlash = relative.lastIndexOf("/");
+  if (lastSlash < 0) return "";
 
-  if (!match) {
-    return {
-      root: "",
-      relativePath: normalized
-    };
-  }
-
-  return {
-    root: `${match[1]}${match[2]}`,
-    relativePath: match[3]
-  };
-}
-
-function getRelativeDirectory(filePath: string): string {
-  const { relativePath } = getRouteRootInfo(filePath);
-  const normalized = normalizeFilePath(relativePath);
-  const lastSlash = normalized.lastIndexOf("/");
-  return lastSlash === -1 ? "" : normalized.slice(0, lastSlash);
+  // Only layout keys ignore a leading slash. Keep network roots and import paths intact.
+  const start = relative.startsWith("/") && !relative.startsWith("//") ? 1 : 0;
+  return relative.slice(start, lastSlash);
 }
 
 function isLayoutFile(filePath: string): boolean {
   return /(^|\/)layout\.tera$/i.test(normalizeFilePath(filePath));
 }
 
-function toLayoutId(filePath: string): string {
-  const relativeDirectory = getRelativeDirectory(filePath);
-  return relativeDirectory || "root";
-}
-
 function resolveLayouts(
   pageFilePath: string,
   layoutsByDirectory: Map<string, RouteLayoutDefinition>
 ): RouteLayoutDefinition[] {
-  const relativeDirectory = getRelativeDirectory(pageFilePath);
-  const segments = relativeDirectory ? relativeDirectory.split("/") : [];
-  const layouts: RouteLayoutDefinition[] = [];
+  const directory = getLayoutDirectory(pageFilePath);
+  const root = layoutsByDirectory.get("");
+  const layouts = root ? [root] : [];
 
-  for (let index = 0; index <= segments.length; index += 1) {
-    const key = index === 0 ? "" : segments.slice(0, index).join("/");
-    const layout = layoutsByDirectory.get(key);
+  // Visit nonempty directory prefixes in order, without rebuilding a segment array.
+  for (let end = 1; end <= directory.length; end += 1) {
+    if (end !== directory.length && directory[end] !== "/") continue;
+    const layout = layoutsByDirectory.get(directory.slice(0, end));
     if (layout) {
       layouts.push(layout);
     }
@@ -110,25 +82,20 @@ function mergeRouteOverride(
     return parsedSFC;
   }
 
-  const configOverride = {
-    path: routeConfig.path,
-    layout: routeConfig.layout,
-    mountTarget: routeConfig.mountTarget,
-    middleware: routeConfig.middleware,
-    prerender: routeConfig.prerender,
-    hydrate: routeConfig.hydrate,
-    edge: routeConfig.edge
-  };
-
-  const routeOverride = {
-    ...configOverride,
-    ...(parsedSFC.routeOverride ?? {})
-  };
-
-  const hasOverride = Object.values(routeOverride).some((value) => value !== undefined);
+  // Parsed pages may include undefined keys. Only explicit settings override
+  // configuration; leave inference and defaults to buildRouteFromSFC.
+  const page = parsedSFC.routeOverride;
   return {
     ...parsedSFC,
-    routeOverride: hasOverride ? routeOverride : null
+    routeOverride: {
+      path: page?.path ?? routeConfig.path,
+      layout: page?.layout ?? routeConfig.layout,
+      mountTarget: page?.mountTarget ?? routeConfig.mountTarget,
+      middleware: page?.middleware ?? routeConfig.middleware,
+      prerender: page?.prerender ?? routeConfig.prerender,
+      hydrate: page?.hydrate ?? routeConfig.hydrate,
+      edge: page?.edge ?? routeConfig.edge
+    }
   };
 }
 
@@ -172,8 +139,9 @@ export function buildRouteManifest(
       continue;
     }
 
-    layoutsByDirectory.set(getRelativeDirectory(input.filePath), {
-      id: toLayoutId(input.filePath),
+    const directory = getLayoutDirectory(input.filePath);
+    layoutsByDirectory.set(directory, {
+      id: directory || "root",
       filePath: input.filePath,
       component: input.component ?? createComponentLoader(input.filePath)
     });
@@ -210,11 +178,7 @@ export function buildRouteManifest(
         return buildConfiguredRoute(configuredRoute);
       }
 
-      const parsedSFC = mergeRouteOverride(
-        parseRouteSource(input),
-        undefined
-      );
-      const route = buildRouteFromSFC(parsedSFC);
+      const route = buildRouteFromSFC(parseRouteSource(input));
 
       return {
         ...route,

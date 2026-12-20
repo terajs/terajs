@@ -17,18 +17,18 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-async function readScaffoldVersionRange(workspaceRoot: string): Promise<string> {
+async function readScaffoldVersions(workspaceRoot: string) {
   const cliManifest = JSON.parse(await readText(join(workspaceRoot, "packages", "cli", "package.json"))) as {
     dependencies?: Record<string, string>;
   };
 
-  const frameworkVersionRange = cliManifest.dependencies?.["@terajs/vite-plugin"];
-
-  if (!frameworkVersionRange) {
-    throw new Error("packages/cli/package.json is missing the @terajs/vite-plugin dependency range");
+  const framework = cliManifest.dependencies?.["@terajs/vite-plugin"];
+  const vite = cliManifest.dependencies?.vite;
+  if (!framework || !vite) {
+    throw new Error("packages/cli/package.json must specify both @terajs/vite-plugin and vite ranges");
   }
 
-  return frameworkVersionRange;
+  return { framework, vite };
 }
 
 describe("cli scaffoldProject", () => {
@@ -42,7 +42,7 @@ describe("cli scaffoldProject", () => {
   it("creates a runnable starter project layout", async () => {
     tempRoot = await mkdtemp(join(tmpdir(), "terajs-cli-scaffold-"));
     process.chdir(tempRoot);
-    const scaffoldVersionRange = await readScaffoldVersionRange(originalCwd);
+    const { framework, vite } = await readScaffoldVersions(originalCwd);
 
     await scaffoldProject("demo-app");
 
@@ -55,8 +55,8 @@ describe("cli scaffoldProject", () => {
 
     expect(packageJson.scripts.dev).toBe("vite");
     expect(packageJson.scripts.build).toBe("vite build");
-    expect(packageJson.dependencies["@terajs/app"]).toBe(scaffoldVersionRange);
-    expect(packageJson.devDependencies["vite"]).toBe("^8.0.0");
+    expect(packageJson.dependencies["@terajs/app"]).toBe(framework);
+    expect(packageJson.devDependencies["vite"]).toBe(vite);
 
     const config = await readText(join(appRoot, "terajs.config.cjs"));
     expect(config).toContain("autoImportDirs");
@@ -129,7 +129,7 @@ describe("cli scaffoldProject", () => {
   it("can preconfigure socket.io hub scaffolding", async () => {
     tempRoot = await mkdtemp(join(tmpdir(), "terajs-cli-scaffold-"));
     process.chdir(tempRoot);
-    const scaffoldVersionRange = await readScaffoldVersionRange(originalCwd);
+    const { framework } = await readScaffoldVersions(originalCwd);
 
     await scaffoldProject("socket-app", {
       hub: "socket.io",
@@ -141,8 +141,8 @@ describe("cli scaffoldProject", () => {
       dependencies: Record<string, string>;
     };
 
-    expect(packageJson.dependencies["@terajs/app"]).toBe(scaffoldVersionRange);
-    expect(packageJson.dependencies["@terajs/hub-socketio"]).toBe(scaffoldVersionRange);
+    expect(packageJson.dependencies["@terajs/app"]).toBe(framework);
+    expect(packageJson.dependencies["@terajs/hub-socketio"]).toBe(framework);
     expect(packageJson.dependencies["socket.io-client"]).toBe("^4.8.1");
 
     const config = await readText(join(appRoot, "terajs.config.cjs"));

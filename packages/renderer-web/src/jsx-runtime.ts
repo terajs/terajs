@@ -30,6 +30,7 @@ import {
     bindEvent,
 } from "./bindings.js";
 import { emitRendererDebug } from "./debug.js";
+import { renderJsxComponent } from "./jsxComponent.js";
 
 /**
  * Special symbol used by JSX to represent a fragment.
@@ -235,7 +236,7 @@ function createVNode(type: any, props: any): Node {
             props
         }));
 
-        return type(prepareComponentProps(props));
+        return renderJsxComponent(type, prepareComponentProps(props));
     }
 
     // Native DOM element

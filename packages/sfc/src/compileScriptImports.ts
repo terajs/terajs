@@ -1,5 +1,6 @@
 import {
   isIdentifierChar,
+  skipLiteralOrComment,
   skipBlockComment,
   skipLineComment,
   skipStringLiteral,
@@ -30,6 +31,27 @@ function isTopLevelImportDeclarationStart(source: string, index: number): boolea
   }
 
   return true;
+}
+
+// Type-only bindings must not create runtime imports or component registry entries.
+function valueImport(statement: string): string | null {
+  if (!statement.includes("type")) return statement;
+  if (/^import\s+type\b(?!\s*(?:from\b|,))/.test(statement)) return null;
+
+  const open = statement.indexOf("{");
+  if (open < 0) return statement;
+  const close = statement.indexOf("}", open);
+  const entries = statement.slice(open + 1, close).split(",");
+  const values = entries.filter(entry => !/^\s*type\s+(?!as\b)/.test(entry));
+  if (entries.length === values.length) return statement;
+
+  const prefix = statement.slice(0, open);
+  const suffix = statement.slice(close + 1);
+  if (values.every(entry => !entry.trim())) {
+    return prefix.trim() === "import" ? null : prefix.replace(/,\s*$/, "") + suffix;
+  }
+
+  return prefix + "{" + values.join(",") + "}" + suffix;
 }
 
 function readImportDeclaration(source: string, start: number): { statement: string; end: number } | null {
@@ -104,6 +126,7 @@ function readImportDeclaration(source: string, start: number): { statement: stri
 }
 
 export function hoistTopLevelImports(source: string): HoistedScript {
+  if (!source.includes("import")) return { imports: [], body: source.trim() };
   const imports: string[] = [];
   const segments: string[] = [];
   let depth = 0;
@@ -113,18 +136,9 @@ export function hoistTopLevelImports(source: string): HoistedScript {
   while (cursor < source.length) {
     const ch = source[cursor];
 
-    if (ch === '"' || ch === "'" || ch === "`") {
-      cursor = skipStringLiteral(source, cursor);
-      continue;
-    }
-
-    if (ch === "/" && source[cursor + 1] === "/") {
-      cursor = skipLineComment(source, cursor);
-      continue;
-    }
-
-    if (ch === "/" && source[cursor + 1] === "*") {
-      cursor = skipBlockComment(source, cursor);
+    const next = skipLiteralOrComment(source, cursor);
+    if (next !== cursor) {
+      cursor = next;
       continue;
     }
 
@@ -140,11 +154,12 @@ export function hoistTopLevelImports(source: string): HoistedScript {
       continue;
     }
 
-    if (depth === 0 && isTopLevelImportDeclarationStart(source, cursor)) {
+    if (ch === "i" && depth === 0 && isTopLevelImportDeclarationStart(source, cursor)) {
       const declaration = readImportDeclaration(source, cursor);
       if (declaration) {
         segments.push(source.slice(segmentStart, cursor));
-        imports.push(declaration.statement);
+        const statement = valueImport(declaration.statement);
+        if (statement) imports.push(statement);
         cursor = declaration.end;
         segmentStart = cursor;
         continue;

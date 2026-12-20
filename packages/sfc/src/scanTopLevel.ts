@@ -10,6 +10,7 @@
  * nested blocks or expressions.
  */
 
+import { visitPatternBindings } from "./compileScriptReferences.js";
 import type { Token } from "./tokenizeScript.js";
 
 export interface TopLevelScanResult {
@@ -22,53 +23,27 @@ export interface TopLevelScanResult {
  * @param tokens - Token stream from `tokenizeScript`.
  * @returns A list of top‑level identifiers.
  */
-export function scanTopLevel(tokens: Token[]): TopLevelScanResult {
+export function scanTopLevel(tokens: Token[], declarations?: Map<string, number>): TopLevelScanResult {
   const identifiers: string[] = [];
-  const len = tokens.length;
-  let i = 0;
   let depth = 0;
-
-  const at = (offset = 0) => tokens[i + offset] ?? tokens[len - 1];
-
-  while (i < len) {
+  for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
+    if (tok.value === "{") depth++;
+    if (tok.value === "}") depth = Math.max(0, depth - 1);
 
-    if (tok.type === "punct") {
-      if (tok.value === "{") depth++;
-      if (tok.value === "}") depth = Math.max(0, depth - 1);
-      i++;
-      continue;
+    if (depth !== 0 || tok.type !== "keyword" || tok.value === "export" || tok.value === "import") continue;
+    // Function expressions name themselves only inside their own body.
+    if (tok.value === "function") {
+      const before = tokens[i - 1]?.value === "async" ? tokens[i - 2] : tokens[i - 1];
+      if (before && ["=", "(", ",", ":", "=>"].includes(before.value)) continue;
     }
-
-    // Only care about depth 0 (top‑level)
-    if (depth === 0 && tok.type === "keyword") {
-      // const / let / var
-      if (tok.value === "const" || tok.value === "let" || tok.value === "var") {
-        // pattern: const IDENT =
-        const next = at(1);
-        if (next.type === "identifier") {
-          identifiers.push(next.value);
-        }
-      }
-
-      // function IDENT()
-      if (tok.value === "function") {
-        const next = at(1);
-        if (next.type === "identifier") {
-          identifiers.push(next.value);
-        }
-      }
-
-      // class IDENT ...
-      if (tok.value === "class") {
-        const next = at(1);
-        if (next.type === "identifier") {
-          identifiers.push(next.value);
-        }
-      }
+    const name = tokens[i + 1];
+    if (name?.type === "identifier") {
+      identifiers.push(name.value);
+      declarations?.set(name.value, i);
+    } else if (declarations && (name?.value === "{" || name?.value === "[")) {
+      visitPatternBindings(tokens, i + 1, binding => declarations.set(binding, i));
     }
-
-    i++;
   }
 
   return { identifiers };

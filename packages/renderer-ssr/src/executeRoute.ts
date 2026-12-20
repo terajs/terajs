@@ -76,15 +76,21 @@ function createSSRScope<TData>(
   loaded: LoadedRouteMatch<TData>,
   options: ExecuteServerRouteOptions<TData>,
   module: SSRRouteModule<TData>,
-  extraScope: Record<string, unknown> = {}
+  children?: SSRHtml
 ): Record<string, unknown> {
-  const baseContext = {
-    props: options.props ?? {},
+  const routeProps = {
     route: loaded.match,
     params: loaded.match.params,
     query: loaded.match.query,
     hash: loaded.match.hash,
-    data: loaded.data,
+    data: loaded.data
+  };
+  // Preserve direct bindings for hand-written modules and expose the same
+  // route values under props for compiled components. Requests stay server-only.
+  const baseContext = {
+    ...routeProps,
+    props: { ...routeProps, ...options.props },
+    slots: children ? { default: () => children } : {},
     server: options.serverContext
   };
 
@@ -95,7 +101,7 @@ function createSSRScope<TData>(
   return {
     ...baseContext,
     ...setupContext,
-    ...extraScope
+    ...(children ? { children } : {})
   };
 }
 
@@ -142,9 +148,7 @@ function renderLoadedRouteBody<TData>(
     }
 
     currentHtml = renderBodyToString(layoutModule.ir, {
-      scope: createSSRScope(loaded, options, layoutModule, {
-        children: createSSRHtml(currentHtml) as SSRHtml
-      })
+      scope: createSSRScope(loaded, options, layoutModule, createSSRHtml(currentHtml))
     });
   }
 

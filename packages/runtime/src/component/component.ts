@@ -15,12 +15,14 @@ import {
 import {
   type Disposer,
   type ComponentContext,
+  createComponentContext,
   getCurrentContext,
+  runWithCurrentContext,
   setCurrentContext
 } from "./context.js";
 
-import type { HMRInstance } from "../hmr.js";
-import { registerHMRComponent } from "../hmr.js";
+import { registerHMRComponent, trackHMRInstance, type HMRComponentHandle } from "../hmr.js";
+import type { ProvidingComponent } from "../context/use.js";
 
 /** Global instance counter per component name */
 const instanceCounters = new Map<string, number>();
@@ -52,26 +54,26 @@ export function onCleanup(fn: Disposer): void {
  * It wires the setup function into Terajs's context system and,
  * in development, registers the component for HMR.
  */
-export function component<P = any>(
+export function component<P = any, Provided = unknown>(
   options: { name?: string; meta?: any; ai?: any; route?: any },
   setup: (props: P) => Node | (() => Node)
-) {
+): ProvidingComponent<Provided, P, Node | (() => Node)> {
   const name = options.name ?? "AnonymousComponent";
 
-  // HMR state (dev-only; tree-shaken in prod)
   let currentSetup = setup;
-  let currentIR: any = null;
-  const instances = new Set<HMRInstance>();
-
-  // Register with HMR system
-  registerHMRComponent({
-    name,
-    getSetup: () => currentSetup,
-    getIR: () => currentIR,
-    setSetup: (fn) => { currentSetup = fn; },
-    setIR: (ir) => { currentIR = ir; },
-    instances
-  });
+  let hot: HMRComponentHandle | undefined;
+  if (process.env.NODE_ENV !== "production") {
+    let currentIR: unknown = null;
+    hot = {
+      name,
+      getSetup: () => currentSetup,
+      getIR: () => currentIR,
+      setSetup: (fn) => { currentSetup = fn; },
+      setIR: (ir) => { currentIR = ir; },
+      instances: new Set()
+    };
+    registerHMRComponent(hot);
+  }
 
   function ComponentWrapper(props?: P) {
     const instance = (instanceCounters.get(name) ?? 0) + 1;
@@ -85,75 +87,77 @@ export function component<P = any>(
     });
 
     const previousContext = getCurrentContext();
-    pushContextFrame();
-
-    const ctx: ComponentContext = previousContext ?? {
-      disposers: [],
-      props,
-      frame: contextStack[contextStack.length - 1],
-      name,
-      instance,
-      meta: options.meta,
-      ai: options.ai,
-      route: options.route,
-      mounted: [],
-      updated: [],
-      unmounted: []
-    };
-
-    ctx.disposers ??= [];
+    // A renderer supplies a fresh context. A recursive call has the same
+    // component identity but its parent's setup frame is already in use.
+    const prepared = previousContext?.component === ComponentWrapper && previousContext.frame == null;
+    const ctx = prepared ? previousContext : createComponentContext();
+    if (!prepared) {
+      ctx.parent = previousContext;
+      ctx.component = ComponentWrapper;
+      ctx.errorBoundary = previousContext?.errorBoundary;
+    }
     ctx.props = props;
-    ctx.frame = contextStack[contextStack.length - 1];
     ctx.name = name;
     ctx.instance = instance;
     ctx.meta = options.meta;
     ctx.ai = options.ai;
     ctx.route = options.route;
-    ctx.mounted ??= [];
-    ctx.updated ??= [];
-    ctx.unmounted ??= [];
-
-    setCurrentContext(ctx);
-
-    let out: any;
-    try {
-      out = currentSetup(props as P);
-    } catch (err) {
-      console.error(`[Terajs] Error in component <${name} />:`, err);
-      throw err;
-    } finally {
-      setCurrentContext(previousContext);
-      popContextFrame();
+    const out = runSetup(ctx, currentSetup, previousContext);
+    if (hot) {
+      trackHMRInstance(hot, ctx, runSetup);
     }
 
-    // HMR instance wrapper
-    const hmrInstance: HMRInstance = {
-      ctx,
-      remount: () => {
-        const previous = getCurrentContext();
-        pushContextFrame();
-        setCurrentContext(ctx);
-        currentSetup(ctx.props);
-        setCurrentContext(previous);
-        popContextFrame();
-      },
-      dispose: () => {
-        for (const d of ctx.disposers) d();
-        ctx.disposers.length = 0;
-      },
-      updateIR: (ir) => {
-        currentIR = ir;
-      }
-    };
-
-    instances.add(hmrInstance);
-
+    if (!prepared) {
+      if (previousContext) bindDirectChild(previousContext, ctx);
+      if (typeof out === "function") return () => runWithCurrentContext(ctx, out);
+    }
     return out;
   }
+  Object.defineProperty(ComponentWrapper, "name", { value: name, configurable: true });
   // Attach meta/ai/route to the wrapper for runtime/devtools access (agnostic, not web-specific)
   Object.defineProperty(ComponentWrapper, "meta", { value: options.meta, enumerable: false });
   Object.defineProperty(ComponentWrapper, "ai", { value: options.ai, enumerable: false });
   Object.defineProperty(ComponentWrapper, "route", { value: options.route, enumerable: false });
-  return ComponentWrapper;
+  return ComponentWrapper as ProvidingComponent<Provided, P, Node | (() => Node)>;
+}
+
+function runSetup<T>(
+  ctx: ComponentContext,
+  setup: (props: any) => T,
+  previous: ComponentContext | null = getCurrentContext()
+): T {
+  pushContextFrame();
+  ctx.frame = contextStack[contextStack.length - 1];
+  setCurrentContext(ctx);
+  try {
+    return setup(ctx.props);
+  } catch (err) {
+    disposeSetup(ctx);
+    console.error(`[Terajs] Error in component <${ctx.name} />:`, err);
+    throw err;
+  } finally {
+    setCurrentContext(previous);
+    popContextFrame();
+  }
+}
+
+// Directly composed children have their own scope but no separate renderer
+// mount. Forward their lifecycle to the owner without sharing its providers.
+function bindDirectChild(owner: ComponentContext, child: ComponentContext): void {
+  if (child.mounted?.length) (owner.mounted ??= []).push(...child.mounted);
+  if (child.updated?.length) (owner.updated ??= []).push(...child.updated);
+  if (child.unmounted?.length) (owner.unmounted ??= []).push(...child.unmounted);
+  if (child.disposers.length) onCleanup(() => disposeSetup(child));
+}
+
+function disposeSetup(ctx: ComponentContext): void {
+  for (const dispose of ctx.disposers) {
+    try {
+      dispose();
+    } catch (error) {
+      Debug.emit("error:component", { name: ctx.name, error, during: "cleanup" });
+    }
+  }
+  ctx.disposers.length = 0;
 }
 

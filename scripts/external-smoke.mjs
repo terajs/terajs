@@ -103,6 +103,7 @@ async function collectTerajsPackages() {
     ) {
       packages.push({
         name: manifest.name,
+        dependencies: Object.keys(manifest.dependencies ?? {}),
         directory
       });
     }
@@ -111,8 +112,7 @@ async function collectTerajsPackages() {
   return packages.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function packTerajsPackages(packDirectory) {
-  const packageEntries = await collectTerajsPackages();
+async function packTerajsPackages(packDirectory, packageEntries) {
   const tarballs = new Map();
 
   for (const pkg of packageEntries) {
@@ -137,6 +137,27 @@ async function packTerajsPackages(packDirectory) {
   }
 
   return tarballs;
+}
+
+function scaffoldPackageArgs(tempRoot, packages, tarballs) {
+  const byName = new Map(packages.map((pkg) => [pkg.name, pkg]));
+  const required = new Set([createPackage, cliPackage]);
+
+  // npm exec installs the starter before the generated app's overrides exist.
+  // Walk its local dependencies too, since their new versions may not be published yet.
+  for (const name of required) {
+    const pkg = byName.get(name);
+    if (!pkg) {
+      throw new Error(`Required scaffold package ${name} is missing.`);
+    }
+    for (const dependency of pkg.dependencies) {
+      if (byName.has(dependency)) {
+        required.add(dependency);
+      }
+    }
+  }
+
+  return [...required].flatMap((name) => ["--package", toFileSpecifier(tempRoot, tarballs.get(name))]);
 }
 
 async function rewriteScaffoldPackage(appRoot, tarballs) {
@@ -201,23 +222,14 @@ async function main() {
     await mkdir(tarballsRoot, { recursive: true });
 
     console.log("[external-smoke] Packing Terajs packages...");
-    const tarballs = await packTerajsPackages(tarballsRoot);
-
-    const createTarball = tarballs.get(createPackage);
-    const cliTarball = tarballs.get(cliPackage);
-
-    if (!createTarball || !cliTarball) {
-      throw new Error("Required scaffold tarballs for create-terajs or @terajs/cli are missing.");
-    }
+    const packages = await collectTerajsPackages();
+    const tarballs = await packTerajsPackages(tarballsRoot, packages);
 
     console.log("[external-smoke] Scaffolding app with public create command...");
     await runNpm([
       "exec",
       "--yes",
-      "--package",
-      toFileSpecifier(tempRoot, createTarball),
-      "--package",
-      toFileSpecifier(tempRoot, cliTarball),
+      ...scaffoldPackageArgs(tempRoot, packages, tarballs),
       "--",
       "create-terajs",
       appName

@@ -18,7 +18,7 @@ describe("compileSFC integration", () => {
 
     const sfc = parseSFC(code, "/components/VirtualAccountList.tera");
     const compiled = compileSfcToComponent(sfc);
-    const serializedIr = compiled.match(/export let ir = ([\s\S]*?);\n\nexport \{ __ssfc \};/)?.[1];
+    const serializedIr = compiled.match(/export let ir = ([\s\S]*?);\n\nexport \{/)?.[1];
     const ir = JSON.parse(serializedIr ?? "null");
     const scroller = ir.template.find((node: any) =>
       node.type === "element" && node.tag === "VirtualScroller"
@@ -67,7 +67,7 @@ describe("compileSFC integration", () => {
 
     const sfc = parseSFC(code, "/tasks/MigrationBlockingIssueTask.tera");
     const compiled = compileSfcToComponent(sfc);
-    const serializedIr = compiled.match(/export let ir = ([\s\S]*?);\n\nexport \{ __ssfc \};/)?.[1];
+    const serializedIr = compiled.match(/export let ir = ([\s\S]*?);\n\nexport \{/)?.[1];
     const ir = JSON.parse(serializedIr ?? "null");
 
     expect(ir.template).toMatchObject([
@@ -111,7 +111,24 @@ describe("compileSFC integration", () => {
     const compiled = compileSfcToComponent(sfc);
 
     expect(compiled).toContain('const name = signal("Terajs", { key: "name" });');
-    expect(compiled).not.toContain("setup");
+    expect(compiled).toContain("export { __ssfc, __ssfc as setup };");
+    expect(compiled).not.toContain("function setup(");
+  });
+
+  it("compiles a tera route loader as a real module export", () => {
+    const sfc = parseSFC(`
+      <script>
+        export async function load({ fullPath }) {
+          return { fullPath };
+        }
+      </script>
+      <template><main>Loaded route</main></template>
+    `, "/routes/loaded.tera");
+
+    const compiled = compileSfcToComponent(sfc);
+
+    expect(compiled).toContain("export async function load({ fullPath })");
+    expect(compiled).toContain("export default Comp");
   });
 
   it("compiles scoped style blocks into registered browser module styles", () => {

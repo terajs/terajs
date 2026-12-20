@@ -9,9 +9,8 @@
  * - the value is recomputed on next access
  */
 
-import { effect } from "./effect.js";
-import { currentEffect, type ReactiveEffect, withDetachedCurrentEffect } from "./deps.js";
-import { notifyEffects } from "./effect.js";
+import { effect, notifyEffects } from "./effect.js";
+import { currentEffect, trackDependency, type ReactiveEffect, withDetachedCurrentEffect } from "./deps.js";
 import { debugInstrumentationEnabled, getProductionMetadataPlaceholder } from "./debugRuntime.js";
 
 import {
@@ -191,8 +190,7 @@ export function computed<T>(fn: () => T, options: ComputedOptions = {}): Compute
     // 2. Dependency tracking: if this is called inside another effect,
     // register that effect as a subscriber to this computed value.
     if (currentEffect) {
-      deps.add(currentEffect);
-      currentEffect.deps.push(deps);
+      trackDependency(deps, currentEffect);
 
       // Graph edge: effect RID -> computed RID
       const from = (currentEffect as any)._meta?.rid as string | undefined;

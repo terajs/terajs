@@ -1,28 +1,17 @@
 import { Debug } from "@terajs/shared";
 import { signal, type Signal } from "@terajs/reactivity";
-import type { PersistenceAdapter } from "../persistence/types.js";
+import {
+  mutationKey,
+  normalizeConflictKey,
+  normalizeMutations,
+  persistQueueChange,
+  selectKnownMutations,
+  type MutationQueueStorage,
+  type QueuedMutation
+} from "./mutationQueueStorage.js";
 
-export type MutationStatus = "pending" | "failed";
-
-/**
- * Persistent mutation record used by the local-first queue.
- *
- * The queue stores retry/backoff metadata so mutation delivery can resume
- * predictably after process restarts.
- */
-export interface QueuedMutation {
-  id: string;
-  idempotencyKey?: string;
-  type: string;
-  conflictKey?: string;
-  payload: unknown;
-  createdAt: number;
-  attempts: number;
-  maxRetries: number;
-  nextRetryAt: number;
-  status: MutationStatus;
-  lastError?: string;
-}
+export { createMutationQueueStorage } from "./mutationQueueStorage.js";
+export type { MutationQueueStorage, MutationStatus, QueuedMutation } from "./mutationQueueStorage.js";
 
 export interface EnqueueMutationInput {
   id?: string;
@@ -69,15 +58,6 @@ export interface MutationRetryPolicy {
   shouldRetry(error: unknown, attempts: number, mutation: QueuedMutation): boolean;
   /** Returns the retry backoff delay in milliseconds for the current attempt. */
   nextDelayMs(attempts: number, mutation: QueuedMutation): number;
-}
-
-/**
- * Optional storage bridge for durable queue persistence.
- */
-export interface MutationQueueStorage {
-  load(): Promise<QueuedMutation[]>;
-  save(mutations: QueuedMutation[]): Promise<void>;
-  clear?(): Promise<void>;
 }
 
 export interface MutationQueueOptions {
@@ -143,7 +123,8 @@ export async function createMutationQueue(
   const retryPolicy = options.retryPolicy ?? defaultMutationRetryPolicy;
   const createId = options.createId ?? defaultCreateId;
   const now = options.now ?? (() => Date.now());
-  let items = normalizeMutations(await loadMutations(options.storage));
+  const { storage } = options;
+  let items = storage ? normalizeMutations(await storage.load()) : [];
   const state = signal<MutationQueueSyncState>(summarizeQueueState(items, false));
   let flushPromise: Promise<MutationFlushResult> | null = null;
   let operationTail: Promise<void> = Promise.resolve();
@@ -154,13 +135,8 @@ export async function createMutationQueue(
     return result;
   };
 
-  const persist = async () => {
-    if (!options.storage) {
-      return;
-    }
-
-    await options.storage.save(items.map((item) => ({ ...item })));
-  };
+  // Without an atomic adapter, local object identity already distinguishes edits.
+  const deliveryKey = (item: QueuedMutation) => storage?.update ? mutationKey(item) : item;
 
   const updateState = (flushing = state().flushing, lastFlush = state().lastFlush) => {
     state.set(summarizeQueueState(items, flushing, lastFlush));
@@ -168,12 +144,13 @@ export async function createMutationQueue(
 
   const performFlush = async (): Promise<MutationFlushResult> => {
     const selection = await runOperation(async () => {
+      const eligible = storage?.update ? selectKnownMutations(await storage.load(), items) : items;
       const current = now();
       let skipped = 0;
       updateState(true);
       const deliveries: Array<{ mutation: QueuedMutation; handler: MutationHandler }> = [];
 
-      for (const mutation of items) {
+      for (const mutation of eligible) {
         if (mutation.status !== "pending") continue;
         if (mutation.nextRetryAt > current) {
           skipped += 1;
@@ -191,10 +168,11 @@ export async function createMutationQueue(
 
       return { current, skipped, deliveries };
     });
-    const outcomes: Array<
+    const outcomes = new Map<
+      string | QueuedMutation,
       | { mutation: QueuedMutation; success: true }
       | { mutation: QueuedMutation; success: false; error: unknown }
-    > = [];
+    >();
 
     try {
       for (const { mutation, handler } of selection.deliveries) {
@@ -206,58 +184,56 @@ export async function createMutationQueue(
             attempts: mutation.attempts,
             mutation: { ...mutation }
           });
-          outcomes.push({ mutation, success: true });
+          outcomes.set(deliveryKey(mutation), { mutation, success: true });
         } catch (error) {
-          outcomes.push({ mutation, success: false, error });
+          outcomes.set(deliveryKey(mutation), { mutation, success: false, error });
         }
       }
 
       return await runOperation(async () => {
-        const previousItems = items;
-        let nextItems = items;
         let flushed = 0;
         let retried = 0;
         let failed = 0;
         const retryEvents: Array<Record<string, unknown>> = [];
         const failureEvents: Array<Record<string, unknown>> = [];
 
-        for (const outcome of outcomes) {
-          const mutationIndex = nextItems.findIndex((item) => item === outcome.mutation);
-          if (mutationIndex === -1) continue;
+        // Delivery runs outside the transaction. A replacement, retry or removal
+        // committed while the handler was running takes precedence over its reply.
+        const committed = await persistQueueChange(storage, items, (current) => {
+          const next: QueuedMutation[] = [];
+          for (const mutation of current) {
+            const outcome = outcomes.get(deliveryKey(mutation));
+            if (!outcome || mutation.status !== "pending" || mutation.attempts !== outcome.mutation.attempts) {
+              next.push(mutation);
+              continue;
+            }
+            if (outcome.success) {
+              flushed += 1;
+              continue;
+            }
 
-          if (outcome.success) {
-            nextItems = nextItems.filter((_item, index) => index !== mutationIndex);
-            flushed += 1;
-            continue;
+            const updated: QueuedMutation = {
+              ...mutation,
+              attempts: mutation.attempts + 1,
+              lastError: normalizeError(outcome.error)
+            };
+            if (retryPolicy.shouldRetry(outcome.error, updated.attempts, updated)) {
+              const delayMs = Math.max(0, retryPolicy.nextDelayMs(updated.attempts, updated));
+              updated.nextRetryAt = selection.current + delayMs;
+              retried += 1;
+              retryEvents.push({ id: updated.id, type: updated.type, attempts: updated.attempts, nextRetryAt: updated.nextRetryAt, delayMs, reason: "retry", error: updated.lastError });
+            } else {
+              updated.status = "failed";
+              failed += 1;
+              failureEvents.push({ id: updated.id, type: updated.type, attempts: updated.attempts, error: updated.lastError });
+            }
+            next.push(updated);
           }
+          return next;
+        });
 
-          const mutation = nextItems[mutationIndex];
-          const updated: QueuedMutation = {
-            ...mutation,
-            attempts: mutation.attempts + 1,
-            lastError: normalizeError(outcome.error)
-          };
-          if (retryPolicy.shouldRetry(outcome.error, updated.attempts, updated)) {
-            const delayMs = Math.max(0, retryPolicy.nextDelayMs(updated.attempts, updated));
-            updated.nextRetryAt = selection.current + delayMs;
-            retried += 1;
-            retryEvents.push({ id: updated.id, type: updated.type, attempts: updated.attempts, nextRetryAt: updated.nextRetryAt, delayMs, reason: "retry", error: updated.lastError });
-          } else {
-            updated.status = "failed";
-            failed += 1;
-            failureEvents.push({ id: updated.id, type: updated.type, attempts: updated.attempts, error: updated.lastError });
-          }
-          nextItems = nextItems.map((item, index) => index === mutationIndex ? updated : item);
-        }
-
-        items = nextItems;
+        items = storage?.update ? selectKnownMutations(committed, items) : committed;
         const pending = items.filter((item) => item.status === "pending").length;
-        try {
-          await persist();
-        } catch (error) {
-          items = previousItems;
-          throw error;
-        }
 
         const result = { flushed, retried, failed, skipped: selection.skipped, pending };
         updateState(false, result);
@@ -296,6 +272,7 @@ export async function createMutationQueue(
         const id = input.id ?? createId();
         const mutation: QueuedMutation = {
           id,
+          ...(storage?.update ? { revision: defaultCreateId() } : {}),
           idempotencyKey: input.idempotencyKey ?? id,
           type: input.type,
           conflictKey: normalizeConflictKey(input.conflictKey),
@@ -308,93 +285,53 @@ export async function createMutationQueue(
           lastError: undefined
         };
 
-        if (mutation.conflictKey) {
-          const conflictIndex = items.findIndex((item) =>
+        let queued = mutation;
+        let decision: MutationConflictDecision | undefined;
+        const committed = await persistQueueChange(storage, items, (current) => {
+          const conflict = mutation.conflictKey && current.find((item) =>
             item.status === "pending"
             && item.type === mutation.type
             && item.conflictKey === mutation.conflictKey
           );
-
-          if (conflictIndex !== -1) {
-            const existing = items[conflictIndex];
-            const resolution = resolveMutationConflict(existing, mutation, options.resolveConflict);
-
-            if (resolution.decision === "ignore") {
-              Debug.emit("queue:conflict", {
-                type: mutation.type,
-                id: existing.id,
-                conflictKey: mutation.conflictKey,
-                decision: resolution.decision
-              });
-
-              return { ...existing };
-            }
-
-            const nextMutation: QueuedMutation = resolution.decision === "merge"
-              ? {
-                ...existing,
-                payload: resolution.payload ?? mutation.payload,
-                maxRetries: resolution.maxRetries ?? Math.max(existing.maxRetries, mutation.maxRetries),
-                nextRetryAt: resolution.nextRetryAt ?? Math.min(existing.nextRetryAt, mutation.nextRetryAt),
-                status: "pending",
-                lastError: undefined
-              }
-              : {
-                ...mutation,
-                id: existing.id,
-                createdAt: existing.createdAt,
-                attempts: 0,
-                status: "pending",
-                lastError: undefined
-              };
-
-            items = items.map((item, index) => {
-              if (index === conflictIndex) {
-                return nextMutation;
-              }
-
-              return item;
-            });
-
-            try {
-              await persist();
-            } catch (error) {
-              items = items.map((item, index) => index === conflictIndex ? existing : item);
-              updateState();
-              throw error;
-            }
-            updateState();
-
-            Debug.emit("queue:conflict", {
-              type: mutation.type,
-              id: existing.id,
-              conflictKey: mutation.conflictKey,
-              decision: resolution.decision,
-              pending: items.filter((item) => item.status === "pending").length
-            });
-
-            return { ...nextMutation };
+          if (!conflict) {
+            return [...current, mutation].sort((left, right) => left.createdAt - right.createdAt);
           }
-        }
 
-        const previousItems = items;
-        items = [...items, mutation].sort((left, right) => left.createdAt - right.createdAt);
-        try {
-          await persist();
-        } catch (error) {
-          items = previousItems;
-          updateState();
-          throw error;
-        }
-        updateState();
+          const resolution = resolveMutationConflict(conflict, mutation, options.resolveConflict);
+          decision = resolution.decision;
+          if (decision === "ignore") {
+            queued = conflict;
+            return current;
+          }
 
-        Debug.emit("queue:enqueue", {
-          id: mutation.id,
-          type: mutation.type,
-          pending: items.filter((item) => item.status === "pending").length
+          queued = decision === "merge"
+            ? {
+              ...conflict,
+              ...(storage?.update ? { revision: mutation.revision } : {}),
+              payload: resolution.payload ?? mutation.payload,
+              maxRetries: resolution.maxRetries ?? Math.max(conflict.maxRetries, mutation.maxRetries),
+              nextRetryAt: resolution.nextRetryAt ?? Math.min(conflict.nextRetryAt, mutation.nextRetryAt),
+              lastError: undefined
+            }
+            : { ...mutation, id: conflict.id, createdAt: conflict.createdAt };
+          return current.map((item) => item === conflict ? queued : item);
         });
 
-        return { ...mutation };
+        items = storage?.update ? selectKnownMutations(committed, [...items, queued]) : committed;
+        updateState();
+        const pending = state().pending;
+        if (decision) {
+          Debug.emit("queue:conflict", {
+            type: queued.type,
+            id: queued.id,
+            conflictKey: queued.conflictKey,
+            decision,
+            ...(decision === "ignore" ? {} : { pending })
+          });
+        } else {
+          Debug.emit("queue:enqueue", { id: queued.id, type: queued.type, pending });
+        }
+        return { ...queued };
       });
     },
     flush() {
@@ -407,21 +344,12 @@ export async function createMutationQueue(
     },
     async clear() {
       return runOperation(async () => {
-        const previousItems = items;
-        items = [];
-
-        try {
-          if (options.storage?.clear) {
-            await options.storage.clear();
-          } else {
-            await persist();
-          }
-        } catch (error) {
-          items = previousItems;
-          updateState();
-          throw error;
+        if (storage?.clear) {
+          await storage.clear();
+        } else {
+          await persistQueueChange(storage, items, () => []);
         }
-
+        items = [];
         updateState();
       });
     },
@@ -437,71 +365,6 @@ export async function createMutationQueue(
   };
 }
 
-/**
- * Adapts a generic persistence adapter into queue-specific durable storage.
- */
-export function createMutationQueueStorage(
-  adapter: PersistenceAdapter,
-  key = "terajs:mutation-queue"
-): MutationQueueStorage {
-  return {
-    async load() {
-      const value = await adapter.getItem<QueuedMutation[] | null>(key);
-      if (!Array.isArray(value)) {
-        return [];
-      }
-
-      return normalizeMutations(value);
-    },
-    async save(mutations) {
-      if (mutations.length === 0) {
-        await adapter.removeItem(key);
-        return;
-      }
-
-      await adapter.setItem(key, mutations);
-    },
-    async clear() {
-      await adapter.removeItem(key);
-    }
-  };
-}
-
-async function loadMutations(storage: MutationQueueStorage | undefined): Promise<QueuedMutation[]> {
-  if (!storage) {
-    return [];
-  }
-
-  return normalizeMutations(await storage.load());
-}
-
-function normalizeMutations(input: QueuedMutation[]): QueuedMutation[] {
-  if (!Array.isArray(input)) {
-    return [];
-  }
-
-  return input
-    .filter((candidate) => typeof candidate?.id === "string" && typeof candidate?.type === "string")
-    .map((candidate) => {
-      const status: MutationStatus = candidate.status === "failed" ? "failed" : "pending";
-
-      return {
-        id: candidate.id,
-        idempotencyKey: typeof candidate.idempotencyKey === "string" ? candidate.idempotencyKey : undefined,
-        type: candidate.type,
-        conflictKey: normalizeConflictKey(candidate.conflictKey),
-        payload: candidate.payload,
-        createdAt: typeof candidate.createdAt === "number" ? candidate.createdAt : Date.now(),
-        attempts: typeof candidate.attempts === "number" ? Math.max(0, candidate.attempts) : 0,
-        maxRetries: typeof candidate.maxRetries === "number" ? Math.max(0, candidate.maxRetries) : 3,
-        nextRetryAt: typeof candidate.nextRetryAt === "number" ? candidate.nextRetryAt : Date.now(),
-        status,
-        lastError: typeof candidate.lastError === "string" ? candidate.lastError : undefined
-      };
-    })
-    .sort((left, right) => left.createdAt - right.createdAt);
-}
-
 function summarizeQueueState(
   items: QueuedMutation[],
   flushing: boolean,
@@ -513,15 +376,6 @@ function summarizeQueueState(
     flushing,
     lastFlush
   };
-}
-
-function normalizeConflictKey(value: unknown): string | undefined {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-
-  const normalized = value.trim();
-  return normalized.length > 0 ? normalized : undefined;
 }
 
 function resolveMutationConflict(
@@ -550,7 +404,8 @@ function defaultCreateId(): string {
   }
 
   fallbackMutationId += 1;
-  return `mutation-${Date.now()}-${fallbackMutationId}`;
+  // Independent writers may have the same clock and counter without randomUUID.
+  return `mutation-${Date.now()}-${fallbackMutationId}-${Math.random().toString(36).slice(2)}`;
 }
 
 function normalizeError(error: unknown): string {

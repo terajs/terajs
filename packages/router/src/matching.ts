@@ -90,7 +90,7 @@ function matchPathPrefix(pattern: string, pathname: string): RouteParams | null 
   const patternSegments = splitSegments(pattern);
   const pathSegments = splitSegments(pathname);
 
-  if (patternSegments.length === 0 || patternSegments.length > pathSegments.length) {
+  if (patternSegments.length > pathSegments.length) {
     return null;
   }
 
@@ -131,6 +131,7 @@ interface NormalizedRouteEntry {
   route: RouteDefinition;
   index: number;
   explicitParent?: NormalizedRouteEntry;
+  defaultChild?: NormalizedRouteEntry;
 }
 
 function flattenRoutes(routes: RouteDefinition[]): NormalizedRouteEntry[] {
@@ -142,7 +143,12 @@ function flattenRoutes(routes: RouteDefinition[]): NormalizedRouteEntry[] {
       ? { ...route, path: joinRoutePath(parent.route.path, route.path) }
       : route;
     const entry = { route: normalizedRoute, index: index++, explicitParent: parent };
-    entries.push(entry);
+    // An empty child shares its parent's URL, not a separate place in the ranking.
+    if (parent && route.path === "") {
+      parent.defaultChild ??= entry;
+    } else {
+      entries.push(entry);
+    }
 
     for (const child of route.children ?? []) {
       visit(child, entry);
@@ -233,6 +239,7 @@ function buildPathDerivedBranch(
 
   for (const entry of entries) {
     const segmentCount = splitSegments(entry.route.path).length;
+    // The root belongs in a branch only when it was declared as a parent.
     if (segmentCount === 0 || segmentCount >= leafSegmentCount) {
       continue;
     }
@@ -286,11 +293,16 @@ export function matchRoute(routes: RouteDefinition[], target: string): RouteMatc
     return null;
   }
 
-  const explicitBranch = buildExplicitBranch(selected.entry, parsedTarget);
+  let leaf = selected.entry;
+  while (leaf.defaultChild) {
+    leaf = leaf.defaultChild;
+  }
+
+  const explicitBranch = buildExplicitBranch(leaf, parsedTarget);
   const parentBranch = explicitBranch.length > 1
     ? explicitBranch.slice(0, -1)
-    : buildPathDerivedBranch(normalizedRoutes, selected.entry, parsedTarget);
-  const leafMatch = createMatch(selected.entry.route, parsedTarget, selected.params);
+    : buildPathDerivedBranch(normalizedRoutes, leaf, parsedTarget);
+  const leafMatch = createMatch(leaf.route, parsedTarget, selected.params);
 
   return {
     ...leafMatch,

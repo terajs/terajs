@@ -12,6 +12,15 @@
  * not to perfectly understand TypeScript semantics.
  */
 
+import {
+  findMatchingDelimiter,
+  isIdentifierStart,
+  skipBlockComment,
+  skipLineComment,
+  skipLiteralOrComment,
+  skipStringLiteral as skipQuotedLiteral,
+} from "./compileScriptLexing.js";
+
 /**
  * Strips a subset of TypeScript syntax from a script string.
  *
@@ -70,60 +79,39 @@ type DeclarationState = {
 const CONTROL_FLOW_KEYWORDS = new Set(["catch", "for", "if", "switch", "while", "with"]);
 
 function stripTypeAnnotations(source: string): string {
-  let output = "";
+  const lastColon = source.lastIndexOf(":");
+  if (lastColon < 0) return source;
+
   const scopes: Scope[] = [];
-  const closedParens = new Map<number, Extract<Scope, { kind: "paren" }>>();
+  let closedParen: Extract<Scope, { kind: "paren" }> | null = null;
   let previousToken: SignificantToken | null = null;
   let lastToken: SignificantToken | null = null;
   let declaration: DeclarationState | null = null;
   let pendingClassBrace = false;
+  let output = "";
+  let segmentStart = 0;
 
-  for (let index = 0; index < source.length;) {
+  // Keep unmodified spans intact. Most JS colons are bindings or object
+  // properties, so there is usually nothing to copy or rewrite.
+  for (let index = 0; index <= lastColon;) {
     const char = source[index];
-
-    if (startsLineComment(source, index)) {
-      const end = skipLineComment(source, index);
-      output += source.slice(index, end);
-      index = end;
+    const literalEnd = skipLiteralOrComment(source, index);
+    if (literalEnd !== index) {
+      index = literalEnd;
       continue;
     }
-
-    if (startsBlockComment(source, index)) {
-      const end = skipBlockComment(source, index);
-      output += source.slice(index, end);
-      index = end;
-      continue;
-    }
-
-    if (isQuote(char)) {
-      const end = skipQuotedLiteral(source, index);
-      output += source.slice(index, end);
-      index = end;
-      continue;
-    }
-
     if (isWhitespace(char)) {
-      output += char;
-      index += 1;
+      index++;
       continue;
     }
 
     if (isIdentifierStart(char)) {
       const end = readIdentifier(source, index);
       const word = source.slice(index, end);
-      output += word;
-
-      if (word === "class") {
-        pendingClassBrace = true;
-      }
-
+      if (word === "class") pendingClassBrace = true;
       if (word === "const" || word === "let" || word === "var") {
-        declaration = {
-          depth: scopes.length,
-          awaitingType: true,
-        };
+        declaration = { depth: scopes.length, awaitingType: true };
       }
-
       previousToken = lastToken;
       lastToken = { type: "word", value: word, index };
       index = end;
@@ -131,148 +119,48 @@ function stripTypeAnnotations(source: string): string {
     }
 
     if (char === "(") {
-      scopes.push({
-        kind: "paren",
-        openIndex: index,
-        prevToken: lastToken,
-        prevPrevToken: previousToken,
-      });
-      output += char;
-      previousToken = lastToken;
-      lastToken = { type: "punct", value: char, index };
-      index += 1;
-      continue;
-    }
-
-    if (char === ")") {
-      const scope = popScope(scopes, "paren");
-      if (scope) {
-        closedParens.set(index, scope);
-      }
-
-      output += char;
-      previousToken = lastToken;
-      lastToken = { type: "punct", value: char, index };
-      index += 1;
-      continue;
-    }
-
-    if (char === "{") {
-      scopes.push({
-        kind: "brace",
-        subtype: classifyBraceScope(lastToken, pendingClassBrace),
-        openIndex: index,
-      });
+      scopes.push({ kind: "paren", openIndex: index, prevToken: lastToken, prevPrevToken: previousToken });
+    } else if (char === ")") {
+      closedParen = popScope(scopes, "paren");
+    } else if (char === "{") {
+      scopes.push({ kind: "brace", subtype: classifyBraceScope(lastToken, pendingClassBrace), openIndex: index });
       pendingClassBrace = false;
-      output += char;
-      previousToken = lastToken;
-      lastToken = { type: "punct", value: char, index };
-      index += 1;
-      continue;
-    }
-
-    if (char === "}") {
+    } else if (char === "}") {
       popScope(scopes, "brace");
-      output += char;
-      previousToken = lastToken;
-      lastToken = { type: "punct", value: char, index };
-      index += 1;
-      continue;
-    }
-
-    if (char === "[") {
+    } else if (char === "[") {
       scopes.push({ kind: "bracket", openIndex: index });
-      output += char;
-      previousToken = lastToken;
-      lastToken = { type: "punct", value: char, index };
-      index += 1;
-      continue;
-    }
-
-    if (char === "]") {
+    } else if (char === "]") {
       popScope(scopes, "bracket");
-      output += char;
-      previousToken = lastToken;
-      lastToken = { type: "punct", value: char, index };
-      index += 1;
+    } else if (char === ":" && shouldStripTypeAnnotation(source, scopes, closedParen, declaration, lastToken)) {
+      const result = findTypeAnnotationEnd(source, index + 1, lastToken?.value === ")");
+      output += source.slice(segmentStart, index);
+      if (result.preserveSpace && output && !isWhitespace(output[output.length - 1])) output += " ";
+      segmentStart = result.endIndex;
+      index = segmentStart;
       continue;
-    }
-
-    if (char === ":") {
-      if (shouldStripTypeAnnotation(source, index, scopes, closedParens, declaration, lastToken)) {
-        const result = findTypeAnnotationEnd(source, index + 1);
-        if (result.preserveSpace && output.length > 0 && !isWhitespace(output[output.length - 1])) {
-          output += " ";
-        }
-        index = result.endIndex;
-        continue;
-      }
-
-      output += char;
-      previousToken = lastToken;
-      lastToken = { type: "punct", value: char, index };
-      index += 1;
-      continue;
-    }
-
-    if (char === ",") {
-      if (declaration && scopes.length === declaration.depth) {
+    } else if (declaration && scopes.length === declaration.depth) {
+      if (char === ",") {
         declaration.awaitingType = true;
-      }
-
-      output += char;
-      previousToken = lastToken;
-      lastToken = { type: "punct", value: char, index };
-      index += 1;
-      continue;
-    }
-
-    if (char === ";") {
-      if (declaration && scopes.length === declaration.depth) {
+      } else if (char === ";") {
         declaration = null;
-      }
-
-      output += char;
-      previousToken = lastToken;
-      lastToken = { type: "punct", value: char, index };
-      index += 1;
-      continue;
-    }
-
-    if (char === "=" && source[index + 1] !== "=" && source[index + 1] !== ">") {
-      if (declaration && scopes.length === declaration.depth) {
+      } else if (char === "=" && source[index + 1] !== "=" && source[index + 1] !== ">") {
         declaration.awaitingType = false;
       }
-
-      output += char;
-      previousToken = lastToken;
-      lastToken = { type: "punct", value: char, index };
-      index += 1;
-      continue;
     }
 
-    if (char === "=" && source[index + 1] === ">") {
-      output += "=>";
-      previousToken = lastToken;
-      lastToken = { type: "punct", value: "=>", index };
-      index += 2;
-      continue;
-    }
-
-    output += char;
+    const value = char === "=" && source[index + 1] === ">" ? "=>" : char;
     previousToken = lastToken;
-    lastToken = { type: "punct", value: char, index };
-    index += 1;
+    lastToken = { type: "punct", value, index };
+    index += value.length;
   }
 
-  return output;
+  return segmentStart ? output + source.slice(segmentStart) : source;
 }
 
 function shouldStripTypeAnnotation(
   source: string,
-  index: number,
   scopes: Scope[],
-  closedParens: Map<number, Extract<Scope, { kind: "paren" }>>,
+  closedParen: Extract<Scope, { kind: "paren" }> | null,
   declaration: DeclarationState | null,
   token: SignificantToken | null,
 ): boolean {
@@ -288,17 +176,14 @@ function shouldStripTypeAnnotation(
     return false;
   }
 
-  const openParen = getNearestParenScope(scopes);
-  if (openParen && looksLikeParameterList(source, openParen)) {
+  // Only a direct parameter can be annotated. Inside a binding pattern the
+  // colon names a property alias, e.g. ({ params: { id } }: Context).
+  const container = scopes[scopes.length - 1];
+  if (container?.kind === "paren" && looksLikeParameterList(source, container)) {
     return true;
   }
 
-  if (token.value === ")") {
-    const closed = closedParens.get(token.index);
-    if (closed && looksLikeParameterList(source, closed)) {
-      return true;
-    }
-  }
+  if (token.value === ")" && closedParen && looksLikeParameterList(source, closedParen)) return true;
 
   if (declaration && declaration.awaitingType && scopes.length === declaration.depth) {
     return true;
@@ -320,8 +205,8 @@ function looksLikeOptionalTypeAnnotation(
   source: string,
   scopes: Scope[],
 ): boolean {
-  const openParen = getNearestParenScope(scopes);
-  if (openParen && looksLikeParameterList(source, openParen)) {
+  const container = scopes[scopes.length - 1];
+  if (container?.kind === "paren" && looksLikeParameterList(source, container)) {
     return true;
   }
 
@@ -338,7 +223,7 @@ function looksLikeOptionalTypeAnnotation(
 }
 
 function looksLikeParameterList(source: string, scope: Extract<Scope, { kind: "paren" }>): boolean {
-  const closeIndex = findMatchingParen(source, scope.openIndex);
+  const closeIndex = findMatchingDelimiter(source, scope.openIndex, "(", ")");
   if (closeIndex === -1) {
     return false;
   }
@@ -363,8 +248,10 @@ function looksLikeParameterList(source: string, scope: Extract<Scope, { kind: "p
     return true;
   }
 
-  if (nextToken.value === ":" && prevToken?.type === "word" && isMethodDeclarationLead(prevPrevToken)) {
-    return true;
+  if (nextToken.value === ":") {
+    if (prevToken?.type === "word" && isMethodDeclarationLead(prevPrevToken)) return true;
+    const end = findTypeAnnotationEnd(source, nextToken.index + 1, true).endIndex;
+    return source.startsWith("=>", end);
   }
 
   if (nextToken.value === "{" && prevToken?.type === "word" && !CONTROL_FLOW_KEYWORDS.has(prevToken.value)) {
@@ -374,7 +261,7 @@ function looksLikeParameterList(source: string, scope: Extract<Scope, { kind: "p
   return false;
 }
 
-function findTypeAnnotationEnd(source: string, start: number): {
+function findTypeAnnotationEnd(source: string, start: number, returnType: boolean): {
   endIndex: number;
   preserveSpace: boolean;
   isTypedPosition: boolean;
@@ -446,7 +333,7 @@ function findTypeAnnotationEnd(source: string, start: number): {
     }
 
     if (char === "{") {
-      if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 && angleDepth === 0) {
+      if (sawContent && parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 && angleDepth === 0) {
         return {
           endIndex: index,
           preserveSpace: hasTrailingSpace(source, start, index),
@@ -498,7 +385,7 @@ function findTypeAnnotationEnd(source: string, start: number): {
         };
       }
 
-      if (char === "=" && source[index + 1] !== "=" && source[index + 1] !== ">") {
+      if (char === "=" && source[index + 1] !== "=" && (returnType || source[index + 1] !== ">")) {
         return {
           endIndex: index,
           preserveSpace: hasTrailingSpace(source, start, index),
@@ -538,17 +425,6 @@ function classifyBraceScope(token: SignificantToken | null, pendingClassBrace: b
   return "block";
 }
 
-function getNearestParenScope(scopes: Scope[]): Extract<Scope, { kind: "paren" }> | null {
-  for (let index = scopes.length - 1; index >= 0; index -= 1) {
-    const scope = scopes[index];
-    if (scope.kind === "paren") {
-      return scope;
-    }
-  }
-
-  return null;
-}
-
 function getNearestBraceScope(scopes: Scope[]): Extract<Scope, { kind: "brace" }> | null {
   for (let index = scopes.length - 1; index >= 0; index -= 1) {
     const scope = scopes[index];
@@ -570,42 +446,6 @@ function popScope<K extends Scope["kind"]>(scopes: Scope[], kind: K): Extract<Sc
   }
 
   return null;
-}
-
-function findMatchingParen(source: string, openIndex: number): number {
-  let depth = 0;
-
-  for (let index = openIndex; index < source.length;) {
-    const char = source[index];
-
-    if (startsLineComment(source, index)) {
-      index = skipLineComment(source, index);
-      continue;
-    }
-
-    if (startsBlockComment(source, index)) {
-      index = skipBlockComment(source, index);
-      continue;
-    }
-
-    if (isQuote(char)) {
-      index = skipQuotedLiteral(source, index);
-      continue;
-    }
-
-    if (char === "(") {
-      depth += 1;
-    } else if (char === ")") {
-      depth -= 1;
-      if (depth === 0) {
-        return index;
-      }
-    }
-
-    index += 1;
-  }
-
-  return -1;
 }
 
 function readNextSignificantToken(source: string, start: number): SignificantToken | null {
@@ -693,10 +533,6 @@ function isQuote(char: string): boolean {
   return char === '"' || char === "'" || char === "`";
 }
 
-function isIdentifierStart(char: string): boolean {
-  return /[A-Za-z_$]/.test(char);
-}
-
 function readIdentifier(source: string, start: number): number {
   let index = start + 1;
 
@@ -713,39 +549,4 @@ function startsLineComment(source: string, index: number): boolean {
 
 function startsBlockComment(source: string, index: number): boolean {
   return source[index] === "/" && source[index + 1] === "*";
-}
-
-function skipLineComment(source: string, start: number): number {
-  let index = start + 2;
-  while (index < source.length && source[index] !== "\n") {
-    index += 1;
-  }
-
-  return index;
-}
-
-function skipBlockComment(source: string, start: number): number {
-  const end = source.indexOf("*/", start + 2);
-  return end === -1 ? source.length : end + 2;
-}
-
-function skipQuotedLiteral(source: string, start: number): number {
-  const quote = source[start];
-  let index = start + 1;
-
-  while (index < source.length) {
-    const char = source[index];
-    if (char === "\\") {
-      index += 2;
-      continue;
-    }
-
-    if (char === quote) {
-      return index + 1;
-    }
-
-    index += 1;
-  }
-
-  return source.length;
 }

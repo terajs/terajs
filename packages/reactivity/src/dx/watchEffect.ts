@@ -27,7 +27,7 @@
  */
 
 import { type ReactiveEffect } from "../deps.js";
-import { effect } from "../effect.js";
+import { effect, releaseEffect } from "../effect.js";
 import { onEffectCleanup } from "./cleanup.js";
 import { Debug, getCurrentContext } from "@terajs/shared";
 import { debugInstrumentationEnabled } from "../debugRuntime.js";
@@ -116,20 +116,6 @@ export function watchEffect(fn: () => void, options: InternalWatchEffectOptions 
             });
         }
 
-        // Run all cleanups
-        for (const cleanup of runner.cleanups) {
-            try {
-                cleanup();
-            } catch {
-                // swallow user cleanup errors
-            }
-        }
-        runner.cleanups.length = 0;
-
-        // Remove from dependency sets
-        for (const dep of runner.deps) {
-            dep.delete(runner);
-        }
-        runner.deps.length = 0;
+        releaseEffect(runner);
     };
 }

@@ -14,6 +14,11 @@ export interface ComponentContext {
   frame: any;
   name: string;
   instance: number;
+  parent?: ComponentContext | null;
+  component?: Function;
+  // A component scope can contain undefined. Explicit library keys are independent.
+  providedScope?: { value: unknown };
+  provides?: Map<unknown, unknown>;
   meta?: unknown;
   ai?: unknown;
   route?: unknown;
@@ -60,6 +65,10 @@ export function createComponentContext(): ComponentContext {
     frame: null,
     name: "Unknown",
     instance: 0,
+    parent: null,
+    component: undefined,
+    providedScope: undefined,
+    provides: undefined,
     meta: undefined,
     ai: undefined,
     route: undefined,

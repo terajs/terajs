@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computed, effect, signal, state } from "./index.js";
+import { computed, dispose, effect, signal, state } from "./index.js";
 
 function createDiamond(readSource: () => number, depth = 8) {
   let current = computed(readSource);
@@ -15,6 +15,23 @@ function createDiamond(readSource: () => number, depth = 8) {
 }
 
 describe("reactive propagation", () => {
+  it("tracks each dependency once per run, including repeated computed reads", () => {
+    const source = signal(1);
+    const boxed = state(2);
+    const derived = computed(() => source() * 2);
+    let total = 0;
+    const runner = effect(() => {
+      total = 0;
+      for (let i = 0; i < 512; i++) total += source() + boxed.get() + derived.get();
+    });
+
+    expect(runner.deps).toHaveLength(3);
+    source.set(3);
+    expect(total).toBe(512 * 11);
+    expect(runner.deps).toHaveLength(3);
+    dispose(runner);
+  });
+
   it("runs a leaf effect once for one signal write across a computed diamond", () => {
     const source = signal(0);
     const result = createDiamond(source);

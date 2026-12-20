@@ -364,7 +364,6 @@ function terajsPlugin(options: TerajsVitePluginOptions = {}): Plugin {
       routeFiles,
       configuredRoutes,
       manifest,
-      normalizePath,
       toProjectImportPath,
       getManifestAssetPath
     });

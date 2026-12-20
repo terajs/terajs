@@ -76,12 +76,10 @@ export function effect(fn: () => void, scheduler?: () => void): ReactiveEffect {
         // Remove this effect from all dependency sets
         cleanup(effectFn);
 
-        // Dispose nested child effects from previous run
+        // Dispose nested child effects from the previous run.
         if (effectFn.children?.length) {
-            for (const child of effectFn.children) {
-                disposeEffect(child);
-            }
-            effectFn.children.length = 0;
+            for (const child of effectFn.children) detachTree(child, "owner");
+            finishChildren(effectFn.children);
         }
 
         // Establish this effect as the active tracking context
@@ -123,12 +121,18 @@ export function effect(fn: () => void, scheduler?: () => void): ReactiveEffect {
      * so this effect is automatically cleaned up on unmount.
      */
     if (ctx) {
-        ctx.disposers.push(() => disposeEffect(effectFn));
+        ctx.disposers.push(() => releaseEffect(effectFn, "owner"));
     }
 
     // Run immediately unless a scheduler is provided
     if (!scheduler) {
-        effectFn();
+        try {
+            effectFn();
+        } catch (error) {
+            // No handle reaches the caller when the first run fails.
+            releaseEffect(effectFn, "owner");
+            throw error;
+        }
     }
 
     return effectFn;
@@ -149,7 +153,6 @@ function cleanup(effectFn: ReactiveEffect): void {
         });
     }
 
-    // NEW: remove graph edges for this effect
     const meta = (effectFn as any)._meta;
     if (debugInstrumentationEnabled && meta) {
         removeDependencyNode(meta.rid);
@@ -163,16 +166,23 @@ function cleanup(effectFn: ReactiveEffect): void {
     deps.length = 0;
 }
 
-/**
- * Fully disposes an effect:
- * - unsubscribes from all dependencies
- * - runs cleanup callbacks
- * - recursively disposes nested child effects
- *
- * @param effectFn - The effect to dispose.
- */
-function disposeEffect(effectFn: ReactiveEffect): void {
-    if (debugInstrumentationEnabled) {
+/** Shared by component teardown, explicit disposal and watcher cancellation. */
+export function releaseEffect(effectFn: ReactiveEffect, source: "owner" | "explicit" = "explicit"): void {
+    if (effectFn.active === false) return;
+    const siblings = effectFn.parent?.children;
+    if (siblings) {
+        const index = siblings.indexOf(effectFn);
+        if (index !== -1) siblings.splice(index, 1);
+    }
+    // Detach the entire tree before a user cleanup can write to a child's source.
+    detachTree(effectFn, source);
+    finishDisposal(effectFn);
+}
+
+function detachTree(effectFn: ReactiveEffect, source: "owner" | "explicit"): void {
+    effectFn.active = false;
+    effectFn.parent = null;
+    if (debugInstrumentationEnabled && source === "owner") {
         Debug.emit("effect:dispose", {
             effect: effectFn,
             owner: (effectFn as any)._owner,
@@ -182,20 +192,29 @@ function disposeEffect(effectFn: ReactiveEffect): void {
     }
 
     cleanup(effectFn);
+    if (effectFn.children?.length) {
+        for (const child of effectFn.children) detachTree(child, "owner");
+    }
+}
 
+function finishDisposal(effectFn: ReactiveEffect): void {
     if (effectFn.cleanups.length) {
-        for (const fn of effectFn.cleanups) fn();
+        for (const fn of effectFn.cleanups) {
+            try {
+                fn();
+            } catch {
+                // A failed user callback must not strand other cleanups or child effects.
+            }
+        }
         effectFn.cleanups.length = 0;
     }
 
-    if (effectFn.children?.length) {
-        for (const child of effectFn.children) {
-            disposeEffect(child);
-        }
-        effectFn.children.length = 0;
-    }
+    if (effectFn.children?.length) finishChildren(effectFn.children);
+}
 
-    effectFn.active = false;
+function finishChildren(children: ReactiveEffect[]): void {
+    for (const child of children) finishDisposal(child);
+    children.length = 0;
 }
 
 /**
@@ -234,9 +253,18 @@ export function scheduleEffect(effectFn: ReactiveEffect): void {
  * the graph before ordinary effects flush. Ordinary effects are deduplicated
  * by the batch queue and still complete before the originating write returns.
  */
-export function notifyEffects(effects: Iterable<ReactiveEffect>): void {
+export function notifyEffects(effects: ReadonlySet<ReactiveEffect>): void {
+    // A single ordinary subscriber has no competing paths to deduplicate.
+    // scheduleEffect still honors an outer batch. Schedulers need a transaction.
+    if (!debugInstrumentationEnabled && effects.size <= 1) {
+        if (effects.size === 0) return;
+        const only = effects.values().next().value!;
+        if (!only.scheduler) return scheduleEffect(only);
+    }
+
     batch(() => {
         for (const effectFn of Array.from(effects)) {
+            if (effectFn.active === false) continue;
             if (effectFn.scheduler) {
                 effectFn.scheduler();
             } else {

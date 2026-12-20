@@ -3,9 +3,7 @@ import {
   isIdentifierStart,
   matchKeyword,
   readIdentifier,
-  skipBlockComment,
-  skipLineComment,
-  skipStringLiteral,
+  skipLiteralOrComment,
   skipTrivia,
 } from "./compileScriptLexing.js";
 
@@ -56,18 +54,9 @@ export function findStatementEnd(source: string, start: number): number {
   for (let index = start; index < source.length; index += 1) {
     const ch = source[index];
 
-    if (ch === '"' || ch === "'" || ch === "`") {
-      index = skipStringLiteral(source, index) - 1;
-      continue;
-    }
-
-    if (ch === "/" && source[index + 1] === "/") {
-      index = skipLineComment(source, index) - 1;
-      continue;
-    }
-
-    if (ch === "/" && source[index + 1] === "*") {
-      index = skipBlockComment(source, index) - 1;
+    const next = skipLiteralOrComment(source, index);
+    if (next !== index) {
+      index = next - 1;
       continue;
     }
 
@@ -123,7 +112,7 @@ export function findStatementEnd(source: string, start: number): number {
   return source.length;
 }
 
-function splitTopLevelArguments(source: string): string[] {
+export function splitTopLevelArguments(source: string): string[] {
   const parts: string[] = [];
   let lastIndex = 0;
   let parenDepth = 0;
@@ -133,18 +122,9 @@ function splitTopLevelArguments(source: string): string[] {
   for (let index = 0; index < source.length; index += 1) {
     const ch = source[index];
 
-    if (ch === '"' || ch === "'" || ch === "`") {
-      index = skipStringLiteral(source, index) - 1;
-      continue;
-    }
-
-    if (ch === "/" && source[index + 1] === "/") {
-      index = skipLineComment(source, index) - 1;
-      continue;
-    }
-
-    if (ch === "/" && source[index + 1] === "*") {
-      index = skipBlockComment(source, index) - 1;
+    const next = skipLiteralOrComment(source, index);
+    if (next !== index) {
+      index = next - 1;
       continue;
     }
 
@@ -207,18 +187,9 @@ function hasTopLevelObjectProperty(source: string, propertyName: string): boolea
 
     const ch = trimmed[index];
 
-    if (ch === '"' || ch === "'" || ch === "`") {
-      index = skipStringLiteral(trimmed, index);
-      continue;
-    }
-
-    if (ch === "/" && trimmed[index + 1] === "/") {
-      index = skipLineComment(trimmed, index);
-      continue;
-    }
-
-    if (ch === "/" && trimmed[index + 1] === "*") {
-      index = skipBlockComment(trimmed, index);
+    const next = skipLiteralOrComment(trimmed, index);
+    if (next !== index) {
+      index = next;
       continue;
     }
 
@@ -365,18 +336,9 @@ export function findTopLevelArrowIndex(source: string, start: number, end: numbe
   for (let index = start; index < end - 1; index += 1) {
     const ch = source[index];
 
-    if (ch === '"' || ch === "'" || ch === "`") {
-      index = skipStringLiteral(source, index) - 1;
-      continue;
-    }
-
-    if (ch === "/" && source[index + 1] === "/") {
-      index = skipLineComment(source, index) - 1;
-      continue;
-    }
-
-    if (ch === "/" && source[index + 1] === "*") {
-      index = skipBlockComment(source, index) - 1;
+    const next = skipLiteralOrComment(source, index);
+    if (next !== index) {
+      index = next - 1;
       continue;
     }
 

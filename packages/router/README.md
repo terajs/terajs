@@ -18,7 +18,7 @@ npm install @terajs/router
 - `loadRouteMatch(match, options?)`
 - `prefetchRouteMatch(match)`
 - `prefetchRoute(router, target)`
-- `clearPrefetchedRouteMatches()`
+- `clearPrefetchedRouteMatches(target?, router?)`
 - `createRouteHydrationSnapshot(loaded)`
 - `resolveLoadedRouteMetadata(loaded)`
 - `getRouteDataResourceKey(routeId)`
@@ -52,6 +52,26 @@ const router = createRouter(
 
 await router.start();
 ```
+
+## Prefetch and middleware
+
+`prefetchRoute(router, target)` returns `null` for unknown routes or when any
+matched route has middleware. It does not run guards, import modules, load data,
+or change history in those cases. The lower-level `prefetchRouteMatch(match)`
+rejects guarded matches. Use `prefetchRoute` for speculative links.
+
+On navigation, guards run from parent to child with the final target. A guard
+shared across levels runs once. A block or redirect stops the remaining guards.
+Redirecting back to a destination already visited in that chain blocks navigation.
+
+Unguarded prefetches share one load per router and full path, including query
+and fragment. The next normal load consumes the result. A standalone
+`matchRoute` result shares only with that exact match. Explicit server requests
+bypass prefetch, and matching hydration snapshots take precedence.
+
+`router.stop()` drops that router's prefetches. Use
+`clearPrefetchedRouteMatches(target, router)` for one path or pass `undefined`
+as the target for the whole router. Omitting the router clears across all scopes.
 
 ## Metadata and AI resolution
 

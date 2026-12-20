@@ -18,6 +18,8 @@ export type { HMRComponentHandle, HMRInstance } from "./hmr.js";
 // Context / Dependency Injection (The "Nerve System")
 export { provide } from "./context/provide.js";
 export { inject } from "./context/inject.js";
+export { use } from "./context/use.js";
+export type { ProvidedBy, ProvidingComponent } from "./context/use.js";
 export { 
   contextStack, 
   pushContextFrame, 
