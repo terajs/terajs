@@ -65,11 +65,15 @@ The generated manifest includes:
 - lazy component loaders
 - production asset resolution when Vite emits `manifest.json`
 
-Route priority resolves in this order:
+The route manifest resolves each setting independently, in this order:
 
 1. `<route>` block inside the component
 2. explicit route overrides in `terajs.config.cjs`
 3. inferred path from the page file location
+
+For example, a page that sets only `prerender: false` keeps its configured
+path, layout, and middleware. An explicit middleware list replaces the
+configured list for that page, not the guards on its parent routes.
 
 ## Auto-bootstrap
 

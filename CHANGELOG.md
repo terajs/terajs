@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Preserved configured middleware and route settings when a page overrides only some fields. Vite now builds its route module from the shared manifest.
 - Fixed watcher cancellation during batches and effect cleanup on disposal or failed setup. Nested effects stop before cleanup callbacks can trigger more updates.
 - Reduced production overhead for writes with one ordinary subscriber and avoided duplicate dependency tracking for repeated reads. Explicit batches and computed propagation still use the existing scheduler.
 

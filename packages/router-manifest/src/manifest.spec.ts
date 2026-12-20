@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { matchRoute } from "@terajs/router";
+import { parseSFC } from "@terajs/sfc";
 import { buildRouteManifest } from "./manifest";
 
 const pageSource = `
@@ -126,6 +127,34 @@ describe("buildRouteManifest", () => {
     expect(manifest[0].mountTarget).toBe("profile-root");
     expect(manifest[0].middleware).toEqual(["secure"]);
     expect(manifest[0].prerender).toBe(false);
+  });
+
+  it("keeps configured settings when a parsed page has undefined overrides", () => {
+    const filePath = "/src/pages/invoices.tera";
+    const parsedSFC = parseSFC(pageSource, filePath);
+    parsedSFC.routeOverride = {
+      path: undefined, layout: undefined, middleware: undefined, mountTarget: undefined,
+      hydrate: undefined, prerender: false, edge: false
+    };
+    const config = {
+      filePath, path: "/billing", layout: "office", mountTarget: "main", middleware: "auth",
+      hydrate: "visible" as const, prerender: true, edge: true
+    };
+    const [route] = buildRouteManifest([{ filePath, parsedSFC }], { routeConfigs: [config] });
+
+    expect(route).toMatchObject({ ...config, middleware: ["auth"], prerender: false, edge: false });
+    expect(parsedSFC.routeOverride.middleware).toBeUndefined();
+    expect(config.middleware).toBe("auth");
+  });
+
+  it("preserves an explicit empty middleware list on a page", () => {
+    const filePath = "/src/pages/public.tera";
+    const parsedSFC = parseSFC(pageSource, filePath);
+    parsedSFC.routeOverride = { middleware: [] };
+    const [route] = buildRouteManifest([{ filePath, parsedSFC }], {
+      routeConfigs: [{ filePath, middleware: ["auth"] }]
+    });
+    expect(route.middleware).toEqual([]);
   });
 
   it("preserves config-defined child routes without promoting prefix siblings to parents", () => {

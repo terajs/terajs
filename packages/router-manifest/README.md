@@ -34,4 +34,5 @@ const routes = buildRouteManifest([
 
 - Route-path inference converts `[param].tera` segments into `:param` route parameters.
 - `<route>` overrides, `meta`, and `ai` data from parsed SFCs are preserved in the resulting route definitions.
+- Each defined page setting overrides only that field in the route configuration. Omitted or undefined fields retain their configured values, then fall back to inferred defaults.
 - This package is the direct route-manifest layer underneath the app-facing facade helpers.

@@ -1,17 +1,10 @@
-import { Debug } from "@terajs/shared";
+import { Debug, type RouteOverride } from "@terajs/shared";
 import { parseSFC, type ParsedSFC } from "@terajs/sfc";
 import type { RouteDefinition, RouteLayoutDefinition } from "@terajs/router";
 import { buildRouteFromSFC } from "./builder.js";
 
-export interface RouteConfigInput {
+export interface RouteConfigInput extends RouteOverride {
   filePath: string;
-  path?: string;
-  layout?: string;
-  mountTarget?: string;
-  middleware?: string | string[];
-  prerender?: boolean;
-  hydrate?: RouteDefinition["hydrate"];
-  edge?: boolean;
   children?: RouteConfigInput[];
 }
 
@@ -110,25 +103,20 @@ function mergeRouteOverride(
     return parsedSFC;
   }
 
-  const configOverride = {
-    path: routeConfig.path,
-    layout: routeConfig.layout,
-    mountTarget: routeConfig.mountTarget,
-    middleware: routeConfig.middleware,
-    prerender: routeConfig.prerender,
-    hydrate: routeConfig.hydrate,
-    edge: routeConfig.edge
-  };
-
-  const routeOverride = {
-    ...configOverride,
-    ...(parsedSFC.routeOverride ?? {})
-  };
-
-  const hasOverride = Object.values(routeOverride).some((value) => value !== undefined);
+  // Parsed pages may include undefined keys. Only explicit settings override
+  // configuration; leave inference and defaults to buildRouteFromSFC.
+  const page = parsedSFC.routeOverride;
   return {
     ...parsedSFC,
-    routeOverride: hasOverride ? routeOverride : null
+    routeOverride: {
+      path: page?.path ?? routeConfig.path,
+      layout: page?.layout ?? routeConfig.layout,
+      mountTarget: page?.mountTarget ?? routeConfig.mountTarget,
+      middleware: page?.middleware ?? routeConfig.middleware,
+      prerender: page?.prerender ?? routeConfig.prerender,
+      hydrate: page?.hydrate ?? routeConfig.hydrate,
+      edge: page?.edge ?? routeConfig.edge
+    }
   };
 }
 
@@ -210,11 +198,7 @@ export function buildRouteManifest(
         return buildConfiguredRoute(configuredRoute);
       }
 
-      const parsedSFC = mergeRouteOverride(
-        parseRouteSource(input),
-        undefined
-      );
-      const route = buildRouteFromSFC(parsedSFC);
+      const route = buildRouteFromSFC(parseRouteSource(input));
 
       return {
         ...route,
