@@ -201,12 +201,30 @@ describe("middleware and speculative work", () => {
     expect(access).toHaveBeenCalledTimes(1);
   });
 
-  it("runs async parent and child guards in order with the final target", async () => {
+  it("does not prefetch or enter a guarded default child through its parent URL", async () => {
+    const access = vi.fn(() => false);
+    const component = vi.fn(async () => ({ default: "private" }));
+    const router = createRouter([page("parent", {
+      path: "/orders/:id",
+      children: [page("details", { path: "", middleware: ["access"], component })]
+    })], { middleware: { access } });
+
+    expect(await prefetchRoute(router, target)).toBeNull();
+    expect(access).not.toHaveBeenCalled();
+    expect((await router.navigate(target)).type).toBe("blocked");
+    expect(access).toHaveBeenCalledTimes(1);
+    expect(component).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { type: "parameter", parent: "/orders", child: ":id" },
+    { type: "default", parent: "/orders/:id", child: "" }
+  ])("runs parent and $type child guards in order with the final target", async ({ parent, child }) => {
     const events: string[] = [];
     const router = createRouter([page("parent", {
-      path: "/orders", middleware: ["access"],
+      path: parent, middleware: ["access"],
       children: [page("child", {
-        path: ":id", middleware: ["access", "child"],
+        path: child, middleware: ["access", "child"],
         component: async () => ({ load: () => events.push("load") })
       })]
     })], { middleware: {

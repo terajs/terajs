@@ -109,6 +109,54 @@ describe("matchRoute", () => {
     expect(matched?.branch?.map((entry) => entry.route.id)).toEqual(["workspace", "workspaceDocuments"]);
   });
 
+  it("matches the default child at its parent's URL without changing named siblings", () => {
+    const landing = route({ id: "landing", path: "" });
+    const routes = [
+      route({ id: "list", path: "/projects" }),
+      route({
+        id: "project", path: "/projects/:id",
+        children: [route({ id: "edit", path: "edit" }), landing]
+      })
+    ];
+    const matched = matchRoute(routes, "/projects/42/?tab=files#recent");
+
+    expect(matched?.branch?.map(entry => entry.route.id)).toEqual(["project", "landing"]);
+    expect(matched?.route).toMatchObject({ id: "landing", path: "/projects/:id" });
+    expect(matched?.params).toEqual({ id: "42" });
+    expect(matched?.fullPath).toBe("/projects/42?tab=files#recent");
+    expect(matched?.query).toEqual({ tab: "files" });
+    expect(matched?.hash).toBe("recent");
+    expect(matchRoute(routes, "/projects/42/edit")?.branch?.map(entry => entry.route.id))
+      .toEqual(["project", "edit"]);
+    expect(landing.path).toBe("");
+  });
+
+  it("keeps the explicit root and intermediate defaults in the branch", () => {
+    const root = route({
+      id: "root", path: "/",
+      children: [route({
+        id: "section", path: "",
+        children: [route({ id: "home", path: "" })]
+      })]
+    });
+
+    expect(matchRoute([root], "/")?.branch?.map(entry => entry.route.id))
+      .toEqual(["root", "section", "home"]);
+  });
+
+  it("preserves declaration order and static route priority when selecting defaults", () => {
+    const first = route({ id: "first", path: "/items/:key" });
+    const second = route({
+      id: "second", path: "/items/:id",
+      children: [route({ id: "default", path: "" })]
+    });
+    const fixed = route({ id: "fixed", path: "/items/new" });
+
+    expect(matchRoute([first, second], "/items/1")?.route.id).toBe("first");
+    expect(matchRoute([second, first], "/items/1")?.route.id).toBe("default");
+    expect(matchRoute([second, fixed], "/items/new")?.route.id).toBe("fixed");
+  });
+
   it("does not include path-prefix siblings in explicit child branches", () => {
     const matched = matchRoute(
       [
