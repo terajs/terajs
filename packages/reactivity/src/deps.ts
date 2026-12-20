@@ -49,6 +49,14 @@ const effectStack: ReactiveEffect[] = [];
  */
 export let currentEffect: ReactiveEffect | null = null;
 
+// Use the subscriber set instead of scanning the effect's entire dependency
+// list on every read. Duplicate reads need just one cleanup entry per run.
+export function trackDependency(dependency: Set<ReactiveEffect>, subscriber: ReactiveEffect): void {
+    if (subscriber.active === false || dependency.has(subscriber)) return;
+    dependency.add(subscriber);
+    subscriber.deps.push(dependency);
+}
+
 /**
  * Runs work without attaching nested effects to the currently active parent.
  *

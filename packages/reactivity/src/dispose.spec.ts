@@ -13,8 +13,116 @@ import { state } from "./state";
 import { effect } from "./effect";
 import { dispose } from "./dx/dispose";
 import { onEffectCleanup } from "./dx/cleanup";
+import { batch, signal, watch, watchEffect } from "./index.js";
 
 describe("dispose()", () => {
+    it("does not restart a watcher stopped while a notification is queued", () => {
+        const source = signal(0);
+        const reads: number[] = [];
+        const changes: number[] = [];
+        const stopEffect = watchEffect(() => reads.push(source()));
+        const stopWatch = watch(source, value => changes.push(value));
+
+        batch(() => {
+            source.set(1);
+            stopEffect();
+            stopWatch();
+        });
+        source.set(2);
+        expect(reads).toEqual([0]);
+        expect(changes).toEqual([]);
+        expect(source._dep.size).toBe(0);
+    });
+
+    it("disposes nested work once, even when another cleanup fails", () => {
+        const value = signal(0);
+        const reads: number[] = [];
+        let cleanups = 0;
+        const parent = effect(() => {
+            onEffectCleanup(() => { throw new Error("failed cleanup"); });
+            effect(() => {
+                reads.push(value());
+                onEffectCleanup(() => { cleanups++; });
+            });
+        });
+        dispose(parent);
+        dispose(parent);
+        value.set(1);
+        expect(reads).toEqual([0]);
+        expect(cleanups).toBe(1);
+        expect(value._dep.size).toBe(0);
+    });
+
+    it("cannot re-enter an effect by writing its source during disposal", () => {
+        const source = signal(0);
+        const seen: number[] = [];
+        const runner = effect(() => {
+            seen.push(source());
+            onEffectCleanup(() => source.set(1));
+        });
+        dispose(runner);
+        expect(source()).toBe(1);
+        expect(seen).toEqual([0]);
+    });
+
+    it("detaches the whole tree before running cleanups in registration order", () => {
+        const source = signal(0);
+        const events: string[] = [];
+        const parent = effect(() => {
+            onEffectCleanup(() => {
+                events.push("parent");
+                source.set(1);
+            });
+            for (const label of ["first", "second"]) {
+                effect(() => {
+                    events.push(label + ":" + source());
+                    onEffectCleanup(() => events.push(label));
+                });
+            }
+        });
+        dispose(parent);
+        expect(events).toEqual(["first:0", "second:0", "parent", "first", "second"]);
+        expect(parent.children).toHaveLength(0);
+    });
+
+    it("unlinks independently stopped children without skipping their siblings", () => {
+        const source = signal(0);
+        const stops: Array<() => void> = [];
+        const parent = effect(() => {
+            for (let i = 0; i < 3; i++) stops.push(watchEffect(() => source()));
+        });
+        stops[1]();
+        expect(parent.children).toHaveLength(2);
+        dispose(parent);
+        expect(source._dep.size).toBe(0);
+    });
+
+    it("does not leave a subscription when the first run throws before returning a handle", () => {
+        const source = signal(0);
+        const error = new Error("failed setup");
+        let cleanups = 0;
+        expect(() => watchEffect(() => {
+            source();
+            onEffectCleanup(() => { cleanups++; });
+            throw error;
+        })).toThrow(error);
+        expect(source._dep.size).toBe(0);
+        expect(cleanups).toBe(1);
+        source.set(1);
+    });
+
+    it("skips a scheduler canceled by an earlier subscriber in the same notification", () => {
+        const source = signal(0);
+        let calls = 0;
+        const first = effect(() => source(), () => dispose(second));
+        const second = effect(() => source(), () => { calls++; });
+        first();
+        second();
+        source.set(1);
+        expect(calls).toBe(0);
+        dispose(first);
+    });
+
 
     /**
      * @test Effect Termination

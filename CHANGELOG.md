@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed watcher cancellation during batches and effect cleanup on disposal or failed setup. Nested effects stop before cleanup callbacks can trigger more updates.
+- Reduced production overhead for writes with one ordinary subscriber and avoided duplicate dependency tracking for repeated reads. Explicit batches and computed propagation still use the existing scheduler.
+
 ## 1.4.0
 
 - Added first-class default and named scoped slots to `.tera` templates, including live child-provided values, fallback content, keyed row reuse, nested structures, and parent-owned event scope across web and SSR rendering.

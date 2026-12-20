@@ -1,5 +1,4 @@
-import { currentEffect } from "./deps.js";
-import type { ReactiveEffect } from "./deps.js";
+import { currentEffect, trackDependency, type ReactiveEffect } from "./deps.js";
 import { notifyEffects } from "./effect.js";
 import { Debug } from "@terajs/shared";
 import { debugInstrumentationEnabled } from "./debugRuntime.js";
@@ -34,13 +33,7 @@ export function state<T>(value: T) {
          */
         get: (): T => {
             if (currentEffect) {
-                // Bi-directional linking:
-                // 1. Add the effect to this state's subscriber list.
-                deps.add(currentEffect);
-                // 2. Add this state's subscriber set to the effect's cleanup list.
-                if (!currentEffect.deps.includes(deps)) {
-                    currentEffect.deps.push(deps);
-                }
+                trackDependency(deps, currentEffect);
 
                 if (debugInstrumentationEnabled) {
                     Debug.emit("state:link", {

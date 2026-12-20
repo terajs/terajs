@@ -8,6 +8,34 @@ afterEach(() => {
 });
 
 describe("production instrumentation gating", () => {
+  it("keeps single-subscriber writes synchronous and respects explicit batching", async () => {
+    process.env.NODE_ENV = "production";
+    vi.resetModules();
+    const { batch, effect, signal, computed, dispose } = await import("./index.js");
+    const source = signal(0);
+    const seen: number[] = [];
+    const runner = effect(() => { seen.push(source()); });
+    source.set(1);
+    expect(seen).toEqual([0, 1]);
+    batch(() => {
+      source.set(2);
+      source.set(3);
+      expect(seen).toEqual([0, 1]);
+    });
+    expect(seen).toEqual([0, 1, 3]);
+    dispose(runner);
+    source.set(4);
+    expect(seen).toEqual([0, 1, 3]);
+
+    const root = computed(() => source() * 2);
+    const left = computed(() => root.get() + 1);
+    const right = computed(() => root.get() - 1);
+    const totals: number[] = [];
+    effect(() => { totals.push(left.get() + right.get()); });
+    source.set(5);
+    expect(totals).toEqual([16, 20]);
+  });
+
   it("skips registry tracking and debug events for core reactive primitives in production", async () => {
     process.env.NODE_ENV = "production";
     vi.resetModules();
