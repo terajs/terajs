@@ -62,8 +62,22 @@ export function getLoadedBranch(loaded: LoadedRouteMatch<unknown>): LoadedRouteB
       }];
 }
 
-function getBranchEntryKey(entry: LoadedRouteBranchEntry): string {
-  return `${entry.match.route.id}:${entry.match.route.path}:${entry.match.pathname}`;
+function getBranchEntryKey(entry: LoadedRouteBranchEntry, path = entry.match.pathname): string {
+  return `${entry.match.route.id}:${entry.match.route.path}:${path}`;
+}
+
+type OutletKey = string | LoadedRouteMatch<unknown> | null;
+
+function getOutletKey(loaded: LoadedRouteMatch<unknown>, depth: number): OutletKey {
+  const branch = getLoadedBranch(loaded);
+  const entry = branch[depth];
+  if (!entry) return null;
+
+  // Layouts keep their state across child loads. Only the page receives loader data.
+  if (depth < branch.length - 1) return getBranchEntryKey(entry);
+
+  // A new load can reuse a mutated data object. Compare the result, not the payload.
+  return loaded.data === undefined ? getBranchEntryKey(entry, entry.match.fullPath) : loaded;
 }
 
 export function getLoadedRenderKey(loaded: LoadedRouteMatch<unknown>, depth: number): string | null {
@@ -123,35 +137,30 @@ export function RouterView(): Node {
   const ownerContext = getCurrentContext();
 
   const targetDepth = context.depth + 1;
-  let renderedKey: string | null = null;
+  let renderedKey: OutletKey = null;
 
   const renderLoaded = (loaded: LoadedRouteMatch<unknown>) => {
-    const entryKey = getLoadedRenderKey(loaded, targetDepth);
-    if (!entryKey) {
-      renderedKey = null;
-      clearOutletHost(host);
-      return;
-    }
-
+    const entryKey = getOutletKey(loaded, targetDepth);
     if (entryKey === renderedKey) {
       return;
     }
 
     renderedKey = entryKey;
     clearOutletHost(host);
+    if (entryKey === null) return;
+
     host.appendChild(runWithCurrentContext(
       ownerContext,
       () => context.controller.renderDepth(loaded, targetDepth, context.outletsUsed)
     ));
   };
 
+  // Subscribe before rendering children so a replaced parent removes its old listeners first.
+  onCleanup(context.controller.subscribe(renderLoaded));
   const loaded = context.controller.getLoaded();
   if (loaded) {
     renderLoaded(loaded);
   }
-
-  const unsubscribe = context.controller.subscribe(renderLoaded);
-  onCleanup(unsubscribe);
 
   return host;
 }
