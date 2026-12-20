@@ -39,7 +39,7 @@
     "@terajs/compiler": "^1.1.0"
   },
   "peerDependencies": {
-    "vite": "^8.0.0",
+    "vite": "~8.1.7 || ~8.2.5 || ^8.3.7",
     "@terajs/hub-signalr": "^1.0.5",
     "@terajs/hub-socketio": "^1.0.5",
     "@terajs/hub-websockets": "^1.0.5"

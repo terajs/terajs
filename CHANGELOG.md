@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Preserved configured middleware and route settings when a page overrides only some fields. Vite now builds its route module from the shared manifest.
+- Updated the CLI and new projects to Vite 8.4.4. The app and plugin also accept patched Vite 8.1, 8.2, and 8.3 releases.
 - Fixed watcher cancellation during batches and effect cleanup on disposal or failed setup. Nested effects stop before cleanup callbacks can trigger more updates.
 - Reduced production overhead for writes with one ordinary subscriber and avoided duplicate dependency tracking for repeated reads. Explicit batches and computed propagation still use the existing scheduler.
 
