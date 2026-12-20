@@ -348,9 +348,7 @@ export function createRouteView<TData = unknown>(
     pendingHost.setAttribute("data-tera-route-pending", "true");
     host.append(contentHost, pendingHost);
 
-    let navigationToken = 0;
-    let started = false;
-    let lastTarget = router.history.getLocation();
+    let disposed = false;
     let currentAbort: AbortController | null = null;
     let currentRouteInvalidationCleanup: (() => void) | null = null;
     let lastRenderedMatch: RouteMatch | null = router.getCurrentRoute();
@@ -373,6 +371,9 @@ export function createRouteView<TData = unknown>(
     };
 
     const renderContentNode = (node: Node) => {
+      // A fallback replaces the mounted branch, unlike a pending overlay.
+      activeRenderKey = null;
+      activeRenderMode = null;
       clearRoot(contentHost);
       contentHost.appendChild(node);
     };
@@ -384,31 +385,33 @@ export function createRouteView<TData = unknown>(
       }
     };
 
-    const renderMatch = async (match: RouteMatch | null) => {
+    const renderMatch = async (
+      match: RouteMatch | null,
+      target = match?.fullPath ?? router.history.getLocation()
+    ) => {
       const previousMatch = lastRenderedMatch;
-      navigationToken += 1;
-      const token = navigationToken;
-      currentAbort?.abort();
+
+      // Each attempt owns its signal, even if a loader settles after being aborted.
+      const previousAbort = currentAbort;
       currentAbort = new AbortController();
+      const { signal } = currentAbort;
+      previousAbort?.abort();
+      if (signal.aborted) {
+        return;
+      }
+
       currentRouteInvalidationCleanup?.();
       currentRouteInvalidationCleanup = null;
 
       if (!match) {
         renderPendingNode(null);
         renderContentNode(
-          options.notFound?.({ router, target: lastTarget }) ??
-            createTextNode(`Route not found: ${lastTarget}`)
+          options.notFound?.({ router, target }) ??
+            createTextNode(`Route not found: ${target}`)
         );
         lastRenderedMatch = null;
         return;
       }
-
-      lastTarget = match.fullPath;
-
-      const retry = async () => {
-        const activeMatch = router.getCurrentRoute() ?? match;
-        await renderMatch(activeMatch);
-      };
 
       if (options.keepPreviousDuringLoading && contentHost.childNodes.length > 0) {
         renderPendingNode(
@@ -422,17 +425,13 @@ export function createRouteView<TData = unknown>(
       }
 
       try {
-        const loaded = await loadRouteMatch<TData>(match, {
-          signal: currentAbort.signal,
-          hydrationSnapshot
-        });
+        const loaded = await loadRouteMatch<TData>(match, { signal, hydrationSnapshot });
+        if (signal.aborted) {
+          return;
+        }
 
         if (hydrationSnapshot?.to === match.fullPath) {
           hydrationSnapshot = undefined;
-        }
-
-        if (token !== navigationToken || currentAbort.signal.aborted) {
-          return;
         }
 
         if (options.applyMeta !== false) {
@@ -445,7 +444,7 @@ export function createRouteView<TData = unknown>(
           getRouteDataResourceKeys(match.route.id),
           async () => {
             const activeMatch = router.getCurrentRoute();
-            if (!activeMatch || activeMatch.fullPath !== match.fullPath) {
+            if (signal.aborted || !activeMatch || activeMatch.fullPath !== match.fullPath) {
               return;
             }
 
@@ -496,7 +495,7 @@ export function createRouteView<TData = unknown>(
         activeRenderKey = nestedRootKey;
         lastRenderedMatch = loaded.match;
       } catch (error) {
-        if (currentAbort.signal.aborted) {
+        if (signal.aborted) {
           return;
         }
 
@@ -509,19 +508,24 @@ export function createRouteView<TData = unknown>(
         renderPendingNode(null);
 
         if (typeof console !== "undefined" && typeof console.error === "function") {
-          console.error(`[terajs/router] Route render failed for ${lastTarget}`, error);
+          console.error(`[terajs/router] Route render failed for ${target}`, error);
         }
 
         emitRendererDebug("error:router", () => ({
           message: errorMessage,
-          to: lastTarget,
+          to: target,
           error
         }));
 
-        renderContentNode(
-          options.error?.({ router, target: lastTarget, error, retry }) ??
-            createDefaultRouteErrorNode()
-        );
+        const retry = async () => {
+          if (!signal.aborted) {
+            await renderMatch(match);
+          }
+        };
+        const fallback = options.error?.({ router, target, error, retry }) ?? createDefaultRouteErrorNode();
+        if (!signal.aborted) {
+          renderContentNode(fallback);
+        }
       }
     };
 
@@ -529,12 +533,10 @@ export function createRouteView<TData = unknown>(
       void renderMatch(match);
     });
 
-    if (options.autoStart !== false && !started) {
-      started = true;
+    if (options.autoStart !== false) {
       void router.start().then((result) => {
-        if (result.type === "not-found") {
-          lastTarget = result.to;
-          void renderMatch(null);
+        if (result.type === "not-found" && !disposed && !currentAbort) {
+          void renderMatch(null, result.to);
         }
       });
     } else if (router.getCurrentRoute()) {
@@ -542,6 +544,7 @@ export function createRouteView<TData = unknown>(
     }
 
     onCleanup(() => {
+      disposed = true;
       currentAbort?.abort();
       currentRouteInvalidationCleanup?.();
       unsubscribe();

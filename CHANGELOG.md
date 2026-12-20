@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed stale route failures overwriting newer pages. Retry now applies only to the failed load, and nested pages recover after a loading or error screen replaces their layout.
 - Preserved configured middleware and route settings when a page overrides only some fields. Vite now builds its route module from the shared manifest.
 - Updated the CLI and new projects to Vite 8.4.4. The app and plugin also accept patched Vite 8.1, 8.2, and 8.3 releases.
 - Fixed watcher cancellation during batches and effect cleanup on disposal or failed setup. Nested effects stop before cleanup callbacks can trigger more updates.
