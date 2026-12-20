@@ -12,6 +12,22 @@ export interface HubInvalidationMessage {
   keys: string[];
 }
 
+export type HubConnectionState = "connected" | "reconnecting" | "disconnected";
+
+export interface HubConnectionMessage {
+  type: "connection";
+  state: HubConnectionState;
+  connectionId?: string;
+  reason?: string;
+}
+
+export interface HubApplicationMessage {
+  type: "event";
+  event: string;
+  payload: unknown;
+  version?: number;
+}
+
 export type HubMessage = HubInvalidationMessage;
 export type HubMessageListener = (message: HubMessage) => void;
 
@@ -22,16 +38,32 @@ export interface HubTransport extends ServerFunctionTransport {
   subscribe(listener: HubMessageListener): () => void;
 }
 
+export interface SignalRHubTransport extends HubTransport {
+  connectionState(): HubConnectionState;
+  subscribeEvents(listener: (message: HubApplicationMessage) => void): () => void;
+  subscribeConnection(listener: (message: HubConnectionMessage) => void): () => void;
+}
+
+export interface SignalRHttpConnectionOptions {
+  accessTokenFactory?: () => string | Promise<string>;
+  headers?: Record<string, string>;
+  transport?: unknown;
+  skipNegotiation?: boolean;
+  withCredentials?: boolean;
+}
+
 interface SignalRHubConnectionLike {
   start(): Promise<void>;
   stop(): Promise<void>;
   invoke(method: string, ...args: unknown[]): Promise<unknown>;
   on(event: string, listener: (...args: unknown[]) => void): void;
   onclose(listener: (error?: unknown) => void): void;
+  onreconnecting?(listener: (error?: unknown) => void): void;
+  onreconnected?(listener: (connectionId?: string) => void): void;
 }
 
 interface SignalRHubConnectionBuilderLike {
-  withUrl(url: string): SignalRHubConnectionBuilderLike;
+  withUrl(url: string, options?: SignalRHttpConnectionOptions): SignalRHubConnectionBuilderLike;
   withAutomaticReconnect?(retryDelays?: number[]): SignalRHubConnectionBuilderLike;
   build(): SignalRHubConnectionLike;
 }
@@ -46,7 +78,67 @@ export interface SignalRHubTransportOptions {
   retryPolicy?: HubRetryPolicy;
   invokeMethod?: string;
   invalidationEvent?: string;
+  applicationEvent?: string;
+  accessTokenFactory?: () => string | Promise<string>;
+  connectionOptions?: SignalRHttpConnectionOptions;
   signalR?: SignalRModuleLike;
+}
+
+function createNotifications<T extends HubApplicationMessage | HubConnectionMessage>(url: string) {
+  const listeners = new Set<(message: T) => void>();
+  return {
+    subscribe(listener: (message: T) => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    publish(message: T) {
+      for (const listener of listeners) {
+        try {
+          listener(message);
+        } catch {
+          // An observer must not turn a successful connection into a failed one.
+          Debug.emit("hub:error", {
+            transport: "signalr",
+            url,
+            message: `SignalR ${message.type} listener failed.`
+          });
+        }
+      }
+    }
+  };
+}
+
+function normalizeApplicationMessage(
+  eventOrEnvelope: unknown,
+  payload: unknown
+): HubApplicationMessage | null {
+  if (typeof eventOrEnvelope === "string" && eventOrEnvelope.trim().length > 0) {
+    return {
+      type: "event",
+      event: eventOrEnvelope.trim(),
+      payload
+    };
+  }
+
+  if (!eventOrEnvelope || typeof eventOrEnvelope !== "object") {
+    return null;
+  }
+
+  const envelope = eventOrEnvelope as Record<string, unknown>;
+  if (typeof envelope.event !== "string" || envelope.event.trim().length === 0) {
+    return null;
+  }
+
+  return {
+    type: "event",
+    event: envelope.event.trim(),
+    payload: envelope.payload,
+    ...(Number.isFinite(Number(envelope.version))
+      ? { version: Number(envelope.version) }
+      : {})
+  };
 }
 
 function normalizeInvalidationKeys(payload: unknown): string[] {
@@ -146,7 +238,7 @@ async function loadSignalRModule(): Promise<SignalRModuleLike> {
 
 export async function createSignalRHubTransport(
   options: SignalRHubTransportOptions
-): Promise<HubTransport> {
+): Promise<SignalRHubTransport> {
   const url = options.url.trim();
   if (!url) {
     throw new Error("SignalR hub transport requires a non-empty url.");
@@ -155,8 +247,17 @@ export async function createSignalRHubTransport(
   const retryPolicy = options.retryPolicy ?? "exponential";
   const invokeMethod = options.invokeMethod ?? "InvokeServerFunction";
   const invalidationEvent = options.invalidationEvent ?? "terajs:invalidate";
+  const applicationEvent = options.applicationEvent ?? "terajs:event";
   const signalR = options.signalR ?? await loadSignalRModule();
-  const builder = new signalR.HubConnectionBuilder().withUrl(url);
+  const connectionOptions = {
+    ...options.connectionOptions,
+    ...(options.accessTokenFactory ? { accessTokenFactory: options.accessTokenFactory } : {})
+  };
+  const hasConnectionOptions = Object.keys(connectionOptions).length > 0;
+  const connectionBuilder = new signalR.HubConnectionBuilder();
+  const builder = hasConnectionOptions
+    ? connectionBuilder.withUrl(url, connectionOptions)
+    : connectionBuilder.withUrl(url);
 
   if (retryPolicy === "exponential" && typeof builder.withAutomaticReconnect === "function") {
     builder.withAutomaticReconnect(resolveRetryDelays(retryPolicy));
@@ -164,15 +265,45 @@ export async function createSignalRHubTransport(
 
   const connection = builder.build();
   const listeners = new Set<HubMessageListener>();
-  let connected = false;
+  const events = createNotifications<HubApplicationMessage>(url);
+  const connections = createNotifications<HubConnectionMessage>(url);
+  let state: HubConnectionState = "disconnected";
+
+  const updateConnectionState = (
+    nextState: HubConnectionState,
+    details: { connectionId?: string; reason?: string } = {}
+  ): boolean => {
+    if (state === nextState) {
+      return false;
+    }
+
+    state = nextState;
+    connections.publish({
+      type: "connection",
+      state: nextState,
+      ...details
+    });
+    return true;
+  };
 
   connection.onclose((error) => {
-    connected = false;
-    Debug.emit("hub:disconnect", {
-      transport: "signalr",
-      url,
-      reason: getDisconnectReason(error)
-    });
+    const reason = getDisconnectReason(error);
+    if (updateConnectionState("disconnected", { reason })) {
+      Debug.emit("hub:disconnect", { transport: "signalr", url, reason });
+    }
+  });
+
+  connection.onreconnecting?.((error) => {
+    const reason = getDisconnectReason(error);
+    if (updateConnectionState("reconnecting", { reason })) {
+      Debug.emit("hub:disconnect", { transport: "signalr", url, reason, reconnecting: true });
+    }
+  });
+
+  connection.onreconnected?.((connectionId) => {
+    if (updateConnectionState("connected", connectionId ? { connectionId } : {})) {
+      Debug.emit("hub:connect", { transport: "signalr", url, connectionId, reconnected: true });
+    }
   });
 
   connection.on(invalidationEvent, (payload: unknown) => {
@@ -189,22 +320,35 @@ export async function createSignalRHubTransport(
     });
 
     for (const listener of listeners) {
-      listener({
-        type: "invalidate",
-        keys
-      });
+      listener({ type: "invalidate", keys });
     }
   });
 
-  const transport: HubTransport = {
+  connection.on(applicationEvent, (eventOrEnvelope: unknown, payload: unknown) => {
+    const message = normalizeApplicationMessage(eventOrEnvelope, payload);
+    if (!message) {
+      return;
+    }
+
+    Debug.emit("hub:push:received", {
+      transport: "signalr",
+      url,
+      type: "event",
+      event: message.event,
+      version: message.version
+    });
+    events.publish(message);
+  });
+
+  const transport: SignalRHubTransport = {
     async connect() {
-      if (connected) {
+      if (state !== "disconnected") {
         return;
       }
 
       try {
         await connection.start();
-        connected = true;
+        updateConnectionState("connected");
         Debug.emit("hub:connect", {
           transport: "signalr",
           url,
@@ -220,21 +364,23 @@ export async function createSignalRHubTransport(
       }
     },
     async disconnect() {
-      if (!connected) {
+      if (state === "disconnected") {
         return;
       }
 
       await connection.stop();
-      connected = false;
-      Debug.emit("hub:disconnect", {
-        transport: "signalr",
-        url,
-        reason: "manual"
-      });
+      if (updateConnectionState("disconnected", { reason: "manual" })) {
+        Debug.emit("hub:disconnect", { transport: "signalr", url, reason: "manual" });
+      }
     },
     isConnected() {
-      return connected;
+      return state === "connected";
     },
+    connectionState() {
+      return state;
+    },
+    subscribeEvents: events.subscribe,
+    subscribeConnection: connections.subscribe,
     subscribe(listener: HubMessageListener): () => void {
       listeners.add(listener);
       return () => {
@@ -242,7 +388,7 @@ export async function createSignalRHubTransport(
       };
     },
     async invoke(call: ServerFunctionCall): Promise<unknown> {
-      if (!connected) {
+      if (state === "disconnected") {
         await transport.connect();
       }
 
