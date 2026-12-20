@@ -460,8 +460,13 @@ This is where resolved route `meta` and `ai` can feed browser head updates and d
 - `loadRouteMatch(match, options?)`
 - `prefetchRouteMatch(match)`
 - `prefetchRoute(router, target)`
-- `clearPrefetchedRouteMatches()`
+- `clearPrefetchedRouteMatches(target?: string, router?: Router)`
 - `createRouteHydrationSnapshot(loaded)`
+
+Prefetches are scoped to the router and full path. Without a router, clearing
+applies across scopes. `prefetchRoute` returns `null` for missing or guarded
+targets; `prefetchRouteMatch` rejects guarded matches. Navigation runs parent
+middleware before child middleware. See the [router guide](packages/router/README.md#prefetch-and-middleware).
 
 ### 5.3 Route metadata resolution
 

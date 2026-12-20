@@ -2,6 +2,8 @@ import { Debug } from "@terajs/shared";
 import type { RouteDefinition } from "./definition.js";
 import { summarizeRouteBranch } from "./debugPayload.js";
 import { matchRoute, parseTarget } from "./matching.js";
+import { routeMiddleware, runMiddleware } from "./middleware.js";
+import { ownRouteMatch, releasePrefetchScope } from "./prefetchCache.js";
 
 export { matchRoute, resolveComponentStack } from "./matching.js";
 
@@ -108,27 +110,6 @@ export function createMemoryHistory(initialPath = "/"): RouterHistory {
   };
 }
 
-async function runMiddleware(
-  middlewareMap: Record<string, NavigationGuard>,
-  route: RouteMatch,
-  from: RouteMatch | null,
-  router: Router
-): Promise<void | boolean | string> {
-  for (const middlewareName of route.route.middleware) {
-    const middleware = middlewareMap[middlewareName];
-    if (!middleware) {
-      throw new Error(`Unknown router middleware: ${middlewareName}`);
-    }
-
-    const result = await middleware({ to: route, from, router });
-    if (result === false || typeof result === "string") {
-      return result;
-    }
-  }
-
-  return true;
-}
-
 /**
  * Creates a router with route matching, middleware, and navigation state.
  */
@@ -182,8 +163,9 @@ export function createRouter(routes: RouteDefinition[], options: RouterOptions =
       stopListening = null;
       listeners.clear();
       navigationListeners.clear();
+      releasePrefetchScope(router);
     },
-    resolve: (target) => matchRoute(routes, target),
+    resolve: (target) => ownRouteMatch(router, matchRoute(routes, target)),
     getCurrentRoute: () => currentRoute,
     getNavigationState: () => navigationState,
     subscribe: (listener) => {
@@ -206,7 +188,8 @@ export function createRouter(routes: RouteDefinition[], options: RouterOptions =
   async function transitionTo(
     target: string,
     historyMode: RouterNavigationSource,
-    fromHistory: boolean
+    fromHistory: boolean,
+    redirectedFrom?: Set<string>
   ): Promise<NavigationResult> {
     const from = currentRoute;
     const parsedTarget = parseTarget(target);
@@ -245,7 +228,11 @@ export function createRouter(routes: RouteDefinition[], options: RouterOptions =
         };
       }
 
-      const middlewareResult = await runMiddleware(middleware, nextRoute, from, router);
+      const guards = routeMiddleware(nextRoute);
+      const repeated = redirectedFrom?.has(nextRoute.fullPath);
+      const middlewareResult = repeated
+        ? false
+        : await runMiddleware(middleware, guards, nextRoute, from, router);
 
       if (middlewareResult === false) {
         if (fromHistory && from) {
@@ -255,12 +242,14 @@ export function createRouter(routes: RouteDefinition[], options: RouterOptions =
         Debug.emit("route:blocked", {
           from: from?.fullPath ?? null,
           to: nextRoute.fullPath,
-          middleware: nextRoute.route.middleware,
+          middleware: guards,
           branch: summarizeRouteBranch(nextRoute)
         });
 
         Debug.emit("route:warn", {
-          message: `Navigation blocked for ${nextRoute.fullPath}`,
+          message: repeated
+            ? `Middleware redirect loop stopped at ${nextRoute.fullPath}`
+            : `Navigation blocked for ${nextRoute.fullPath}`,
           from: from?.fullPath ?? null,
           to: nextRoute.fullPath
         });
@@ -280,7 +269,10 @@ export function createRouter(routes: RouteDefinition[], options: RouterOptions =
           branch: summarizeRouteBranch(nextRoute)
         });
 
-        const redirectResult = await transitionTo(middlewareResult, "replace", false);
+        // A parent guard can redirect back into its own branch.
+        const visited = redirectedFrom ?? new Set<string>();
+        visited.add(nextRoute.fullPath);
+        const redirectResult = await transitionTo(middlewareResult, "replace", false, visited);
         if (redirectResult.type === "success") {
           return {
             type: "redirect",

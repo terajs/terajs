@@ -4,8 +4,10 @@ import type { RouteDefinition } from "./definition.js";
 import { summarizeLoadedRouteBranch, summarizeRouteBranch } from "./debugPayload.js";
 import { resolveLoadedRouteMetadata, type ResolvedRouteMetadata } from "./meta.js";
 import type { RouteMatch, Router } from "./runtime.js";
+import { routeMiddleware } from "./middleware.js";
+import { prefetchOnce, takePrefetch } from "./prefetchCache.js";
 
-const prefetchedRouteMatches = new Map<string, Promise<LoadedRouteMatch<unknown>>>();
+export { clearPrefetchedRouteMatches } from "./prefetchCache.js";
 
 export interface RouteLoadContext {
   route: RouteDefinition;
@@ -81,12 +83,9 @@ export async function loadRouteMatch<TData = unknown>(
     ? options.hydrationSnapshot
     : undefined;
 
-  if (!hydrationSnapshot && options.preferPrefetched !== false) {
-    const prefetched = prefetchedRouteMatches.get(match.fullPath);
-    if (prefetched) {
-      prefetchedRouteMatches.delete(match.fullPath);
-      return prefetched as Promise<LoadedRouteMatch<TData>>;
-    }
+  if (options.serverContext === undefined && options.preferPrefetched !== false) {
+    const prefetched = takePrefetch<TData>(match);
+    if (prefetched && !hydrationSnapshot && !routeMiddleware(match).length) return prefetched;
   }
 
   Debug.emit("route:load:start", {
@@ -216,53 +215,29 @@ export function createRouteHydrationSnapshot<TData = unknown>(
   };
 }
 
+function prefetchUnguarded<TData>(match: RouteMatch): Promise<LoadedRouteMatch<TData>> {
+  return prefetchOnce(match, () => loadRouteMatch<TData>(match, { preferPrefetched: false }));
+}
+
 /**
- * Prefetches a route match and caches the pending result by full path.
+ * Prefetch an unguarded match. Use prefetchRoute for speculative links
+ * where middleware or a missing match should skip prefetch without an error.
  */
 export function prefetchRouteMatch<TData = unknown>(
   match: RouteMatch
 ): Promise<LoadedRouteMatch<TData>> {
-  const existing = prefetchedRouteMatches.get(match.fullPath);
-  if (existing) {
-    return existing as Promise<LoadedRouteMatch<TData>>;
+  if (routeMiddleware(match).length) {
+    return Promise.reject(new Error("Cannot prefetch a route with middleware. Navigate to the route instead."));
   }
-
-  const pending = loadRouteMatch<TData>(match, {
-    preferPrefetched: false
-  }).catch((error) => {
-    prefetchedRouteMatches.delete(match.fullPath);
-    throw error;
-  });
-
-  prefetchedRouteMatches.set(match.fullPath, pending as Promise<LoadedRouteMatch<unknown>>);
-  return pending;
+  return prefetchUnguarded<TData>(match);
 }
 
-/**
- * Clears one cached prefetched route, or all cached prefetched routes.
- */
-export function clearPrefetchedRouteMatches(target?: string): void {
-  if (target) {
-    prefetchedRouteMatches.delete(target);
-    return;
-  }
-
-  prefetchedRouteMatches.clear();
-}
-
-/**
- * Resolves and prefetches a route by URL target.
- *
- * Returns null when the target cannot be matched.
- */
+/** Return null for unknown or guarded targets without starting a navigation. */
 export async function prefetchRoute<TData = unknown>(
   router: Router,
   target: string
 ): Promise<LoadedRouteMatch<TData> | null> {
   const match = router.resolve(target);
-  if (!match) {
-    return null;
-  }
-
-  return prefetchRouteMatch<TData>(match);
+  if (!match || routeMiddleware(match).length) return null;
+  return prefetchUnguarded<TData>(match);
 }

@@ -5,6 +5,7 @@ import { component } from "@terajs/runtime";
 import { Link } from "./link";
 import { mount, unmount } from "./mount";
 import { withRouterContext } from "./routerContext";
+import { createRouteView } from "./routerView";
 
 function route(overrides: Partial<RouteDefinition>): RouteDefinition {
   return {
@@ -157,10 +158,38 @@ describe("Link", () => {
     unmount(root);
   });
 
-  it("prefetches linked routes on intent and marks pending navigations", async () => {
+  it("prefetches a public link once and uses the result on navigation", async () => {
+    const load = vi.fn(() => "docs");
+    const docs = vi.fn(async () => ({
+      default: ({ data }: { data: string }) => document.createTextNode(data),
+      load
+    }));
+    const router = createRouter([route({}), route({ id: "docs", path: "/docs", component: docs })]);
+    const root = document.createElement("div");
+    const view = document.createElement("div");
+    await router.start();
+    mount(createRouteView(router, { autoStart: false }), view);
+    mount(() => Link({ router, to: "/docs", prefetch: true, children: "Docs" }), root);
+    const anchor = root.querySelector("a")!;
+    anchor.dispatchEvent(new MouseEvent("mouseenter"));
+    anchor.dispatchEvent(new FocusEvent("focus"));
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    expect(router.getCurrentRoute()?.fullPath).toBe("/");
+
+    anchor.click();
+    await vi.waitFor(() => expect(view.textContent).toBe("docs"));
+    expect(docs).toHaveBeenCalledTimes(1);
+    expect(load).toHaveBeenCalledTimes(1);
+    unmount(view);
+    unmount(root);
+  });
+
+  it("keeps a guarded link pending until navigation is allowed, without speculative imports", async () => {
     let releaseGuard: (() => void) | undefined;
+    const load = vi.fn(() => "docs");
     const docsComponent = vi.fn(async () => ({
-      default: () => document.createTextNode("docs")
+      default: () => document.createTextNode("docs"),
+      load
     }));
     const root = document.createElement("div");
     const router = createRouter([
@@ -191,12 +220,18 @@ describe("Link", () => {
 
     await router.start();
     mount(App, root);
+    const view = document.createElement("div");
+    mount(createRouteView(router, { autoStart: false }), view);
 
     const anchor = root.querySelector("a") as HTMLAnchorElement;
     anchor.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+    anchor.dispatchEvent(new FocusEvent("focus"));
+    anchor.dispatchEvent(new Event("touchstart"));
     await flush();
 
-    expect(docsComponent).toHaveBeenCalledTimes(1);
+    expect(releaseGuard).toBeUndefined();
+    expect(docsComponent).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
 
     anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
     await flush();
@@ -204,14 +239,18 @@ describe("Link", () => {
     expect(anchor.className).toBe("pending");
     expect(anchor.getAttribute("data-pending")).toBe("true");
     expect(anchor.getAttribute("aria-busy")).toBe("true");
+    expect(docsComponent).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
 
     releaseGuard?.();
-    await flush();
+    await vi.waitFor(() => expect(view.textContent).toBe("docs"));
 
     expect(router.getCurrentRoute()?.fullPath).toBe("/docs");
     expect(anchor.className).toBe("active");
     expect(docsComponent).toHaveBeenCalledTimes(1);
+    expect(load).toHaveBeenCalledTimes(1);
 
+    unmount(view);
     unmount(root);
   });
 });
