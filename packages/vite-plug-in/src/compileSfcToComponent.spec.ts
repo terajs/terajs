@@ -26,6 +26,7 @@ vi.mock("@terajs/sfc", async () => {
     ...actual,
     compileScript: vi.fn(() => ({
       setupCode: "function setup(){}",
+      moduleCode: "",
       exposed: ["LocalCard"],
       importedBindings: ["HeroSection"],
       hasAsyncResource: false
@@ -152,6 +153,37 @@ describe("compileSfcToComponent", () => {
 
     expect(out).toContain('"tag": "RouterView"');
     expect(out).not.toContain('"tag": "router-view"');
+  });
+
+  it("preserves route loaders as named module exports", () => {
+    vi.mocked(compileScript).mockReturnValueOnce({
+      setupCode: 'function __ssfc(ctx) { const title = "Migration"; return { title }; }',
+      moduleCode: "export async function load({ params }) { return { id: params.id }; }",
+      exposed: ["title"],
+      importedBindings: [],
+      hasAsyncResource: false
+    });
+
+    const out = compileSfcToComponent({
+      filePath: "/routes/migrations.tera",
+      template: "<main>Migration</main>",
+      script: `
+        export async function load({ params }) {
+          return { id: params.id };
+        }
+        const title = "Migration";
+      `,
+      style: null,
+      meta: {},
+      ai: {},
+      routeOverride: null
+    } as any);
+
+    const setupStart = out.indexOf("function __ssfc");
+    expect(out.indexOf("export async function load")).toBeGreaterThan(setupStart);
+    expect(out.indexOf("export async function load")).toBeLessThan(out.indexOf("const Comp"));
+    expect(out).toMatch(/return \{ title \};\s*}\s*export async function load/);
+    expect(out).toContain("export default Comp");
   });
 
   it("compiles and registers SFC style blocks with HMR cleanup", () => {

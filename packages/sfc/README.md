@@ -51,6 +51,30 @@ const parsed = parseSFC(source, "/src/pages/index.tera");
 - Keep advanced transforms in tooling layers such as the Vite plugin or custom build tooling.
 - Use the package directly when you need parser/compiler behavior without the full application plugin.
 
+## Route loaders
+
+Declare a loader as a named function or a standalone `export const load` in the script block:
+
+```ts
+import type { RouteLoadContext } from "@terajs/router";
+
+const productKey = (id: string) => id.trim().toUpperCase();
+
+export async function load({ params: { id } }: RouteLoadContext) {
+  return { key: productKey(id) };
+}
+```
+
+Loaders run independently of component setup. They can use imports, local functions,
+arrow helpers and primitive constants. The compiler follows helper references and
+keeps the helpers available to the template. Accessing component props, slots,
+events or per-instance state from a loader is a compile error. Use the loader
+context for request data and import shared services from their own modules.
+
+Custom tooling should emit `compileScript()`'s `setupCode` and `moduleCode` in the
+same module. The former contains imports and setup; the latter contains the loader
+and its local helpers. The compiler does not execute loaders or schedule navigation.
+
 ## Scoped slots
 
 Reusable components expose scoped values from a slot outlet:

@@ -12,6 +12,8 @@
  * to support top‑level scanning.
  */
 
+import { isIdentifierChar, isIdentifierStart, skipLiteralOrComment } from "./compileScriptLexing.js";
+
 export type TokenType =
   | "identifier"
   | "keyword"
@@ -22,6 +24,7 @@ export type TokenType =
 export interface Token {
   type: TokenType;
   value: string;
+  /** Exclusive end offset in the original script. */
   index: number;
 }
 
@@ -49,76 +52,33 @@ export function tokenizeScript(source: string): Token[] {
   const length = source.length;
   let i = 0;
 
-  const isAlpha = (ch: string) => /[A-Za-z_$]/.test(ch);
-  const isAlnum = (ch: string) => /[A-Za-z0-9_$]/.test(ch);
-  const isWhitespace = (ch: string) => /\s/.test(ch);
-
   while (i < length) {
     const ch = source[i];
-
-    // Whitespace
-    if (isWhitespace(ch)) {
+    if (/\s/.test(ch)) {
       i++;
       continue;
     }
 
-    // Line comment
-    if (ch === "/" && source[i + 1] === "/") {
-      i += 2;
-      while (i < length && source[i] !== "\n") i++;
-      continue;
-    }
-
-    // Block comment
-    if (ch === "/" && source[i + 1] === "*") {
-      i += 2;
-      while (i < length && !(source[i] === "*" && source[i + 1] === "/")) i++;
-      i += 2;
-      continue;
-    }
-
-    // String literal (simple)
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const quote = ch;
-      let value = ch;
-      i++;
-      while (i < length) {
-        const c = source[i];
-        value += c;
-        i++;
-        if (c === "\\" && i < length) {
-          value += source[i];
-          i++;
-          continue;
-        }
-        if (c === quote) break;
+    const end = skipLiteralOrComment(source, i);
+    if (end !== i) {
+      if (ch !== "/" || (source[i + 1] !== "/" && source[i + 1] !== "*")) {
+        tokens.push({ type: "string", value: source.slice(i, end), index: end });
       }
-      tokens.push({ type: "string", value, index: i });
+      i = end;
       continue;
     }
 
-    // Identifier / keyword
-    if (isAlpha(ch)) {
-      let value = ch;
-      i++;
-      while (i < length && isAlnum(source[i])) {
-        value += source[i];
-        i++;
-      }
-      const type: TokenType = KEYWORDS.has(value) ? "keyword" : "identifier";
-      tokens.push({ type, value, index: i });
+    if (isIdentifierStart(ch)) {
+      const start = i++;
+      while (i < length && isIdentifierChar(source[i])) i++;
+      const value = source.slice(start, i);
+      tokens.push({ type: KEYWORDS.has(value) ? "keyword" : "identifier", value, index: i });
       continue;
     }
 
-    // Punctuation (we only care about a few)
-    if ("{}();,=".includes(ch)) {
-      tokens.push({ type: "punct", value: ch, index: i });
-      i++;
-      continue;
-    }
-
-    // Fallback: skip unknown char
-    i++;
+    const value = ch === "=" && source[i + 1] === ">" ? "=>" : ch;
+    i += value.length;
+    tokens.push({ type: "punct", value, index: i });
   }
 
   tokens.push({ type: "eof", value: "", index: length });

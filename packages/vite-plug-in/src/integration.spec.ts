@@ -114,6 +114,22 @@ describe("compileSFC integration", () => {
     expect(compiled).not.toContain("setup");
   });
 
+  it("compiles a tera route loader as a real module export", () => {
+    const sfc = parseSFC(`
+      <script>
+        export async function load({ fullPath }) {
+          return { fullPath };
+        }
+      </script>
+      <template><main>Loaded route</main></template>
+    `, "/routes/loaded.tera");
+
+    const compiled = compileSfcToComponent(sfc);
+
+    expect(compiled).toContain("export async function load({ fullPath })");
+    expect(compiled).toContain("export default Comp");
+  });
+
   it("compiles scoped style blocks into registered browser module styles", () => {
     const code = `
       <template>

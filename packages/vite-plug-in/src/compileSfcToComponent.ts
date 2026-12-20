@@ -50,6 +50,7 @@ import { ${[
 ].join(", ")} } from "@terajs/app";
 
 ${script.setupCode}
+${script.moduleCode}
 ${style && styleId ? `
 const __terajsStyleId = ${JSON.stringify(styleId)};
 const __terajsCss = ${JSON.stringify(style.css)};

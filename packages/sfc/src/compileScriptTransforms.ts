@@ -2,6 +2,7 @@ import {
   findMatchingDelimiter,
   matchKeyword,
   readIdentifier,
+  skipLiteralOrComment,
   skipBlockComment,
   skipLineComment,
   skipStringLiteral,
@@ -22,18 +23,9 @@ export function transformScriptBlock(source: string, composableName: string | nu
   for (let index = 0; index < source.length; index += 1) {
     const ch = source[index];
 
-    if (ch === '"' || ch === "'" || ch === "`") {
-      index = skipStringLiteral(source, index) - 1;
-      continue;
-    }
-
-    if (ch === "/" && source[index + 1] === "/") {
-      index = skipLineComment(source, index) - 1;
-      continue;
-    }
-
-    if (ch === "/" && source[index + 1] === "*") {
-      index = skipBlockComment(source, index) - 1;
+    const next = skipLiteralOrComment(source, index);
+    if (next !== index) {
+      index = next - 1;
       continue;
     }
 

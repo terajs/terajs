@@ -17,12 +17,18 @@ import { tokenizeScript, type Token } from "./tokenizeScript.js";
 import { scanTopLevel } from "./scanTopLevel.js";
 import { transformScriptBlock } from "./compileScriptTransforms.js";
 import { hoistTopLevelImports } from "./compileScriptImports.js";
+import { hoistRouteModuleExports, resolveRouteHelpers } from "./compileScriptModuleExports.js";
 
 export interface CompiledScript {
   /**
    * The generated setup function as JavaScript code.
    */
   setupCode: string;
+
+  /**
+   * Route-module exports emitted outside component setup.
+   */
+  moduleCode: string;
 
   /**
    * Top‑level identifiers exposed to the template compiler.
@@ -115,24 +121,15 @@ function hasCreateResourceCall(tokens: Token[]): boolean {
  * @returns A compiled setup function and list of exposed identifiers.
  */
 export function compileScript(script: string): CompiledScript {
-  // 1. Strip TypeScript syntax
-  const jsLike = stripTypes(script);
-
-  // 1.5 Hoist top-level imports so setup() remains valid JavaScript.
-  const { imports, body } = hoistTopLevelImports(jsLike);
-  const namedBody = transformScriptBlock(body);
+  const { imports, body } = hoistTopLevelImports(stripTypes(script));
   const importedBindings = extractImportedBindings(imports);
-
-  // 2. Tokenize
-  const tokens = tokenizeScript(jsLike);
-
-  // 3. Scan top‑level declarations
-  const { identifiers } = scanTopLevel(tokens);
-
-  // 4. Detect async resource usage for streaming suspension.
+  const route = hoistRouteModuleExports(body);
+  const tokens = tokenizeScript(route.body);
+  const declarations = route.moduleCode ? new Map<string, number>() : undefined;
+  const { identifiers } = scanTopLevel(tokens, declarations);
+  const resolved = declarations ? resolveRouteHelpers(route, tokens, declarations, importedBindings) : route;
+  const namedBody = transformScriptBlock(resolved.body);
   const hasAsyncResource = hasCreateResourceCall(tokens);
-
-  // 5. Wrap in a renderer-local setup function
   const setupCode = `
 ${imports.join("\n")}
 function __ssfc(ctx) {
@@ -144,6 +141,7 @@ function __ssfc(ctx) {
 
   return {
     setupCode,
+    moduleCode: resolved.moduleCode,
     exposed: identifiers,
     importedBindings,
     hasAsyncResource
