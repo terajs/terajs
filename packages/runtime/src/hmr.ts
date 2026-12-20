@@ -39,6 +39,43 @@ export function registerHMRComponent(handle: HMRComponentHandle): void {
   });
 }
 
+/** Track a live setup only until its owner disposes it. */
+export function trackHMRInstance(
+  handle: HMRComponentHandle,
+  ctx: ComponentContext,
+  runSetup: (context: ComponentContext, setup: ReturnType<HMRComponentHandle["getSetup"]>) => void
+): void {
+  const instance: HMRInstance = {
+    ctx,
+    updateIR: handle.setIR,
+    dispose() {
+      for (const dispose of ctx.disposers) dispose();
+      ctx.disposers.length = 0;
+    },
+    remount() {
+      const { frame, providedScope, provides, mounted, updated, unmounted } = ctx;
+      ctx.providedScope = undefined;
+      ctx.provides = undefined;
+      ctx.mounted = [];
+      ctx.updated = [];
+      ctx.unmounted = [];
+      try {
+        runSetup(ctx, handle.getSetup());
+      } catch (error) {
+        Object.assign(ctx, { frame, providedScope, provides, mounted, updated, unmounted });
+        throw error;
+      } finally {
+        attach();
+      }
+    }
+  };
+  function attach(): void {
+    handle.instances.add(instance);
+    ctx.disposers.push(() => handle.instances.delete(instance));
+  }
+  attach();
+}
+
 /**
  * Unregister a component from HMR tracking.
  */
@@ -92,8 +129,9 @@ export function applyHMRUpdate(
     Debug.emit("hmr:update:ir", { name });
   }
 
-  // Update all live instances
-  for (const instance of handle.instances) {
+  // Remount can replace the instance's children and re-register itself.
+  for (const instance of Array.from(handle.instances)) {
+    if (!handle.instances.has(instance)) continue;
     Debug.emit("hmr:update:instance", {
       name,
       instance: instance.ctx.instance

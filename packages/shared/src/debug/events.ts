@@ -36,6 +36,7 @@ export type DebugEventType =
 
     /* ------------------------------- Renderer ------------------------------- */
     | "component:context:get" | "component:context:set" | "component:context:create" | "component:context:cleanup"
+    | "component:context:provide" | "component:context:use"
     | "component:cleanup:register" | "component:setup:start" | "component:setup:end"
     | "component:render:root" | "component:render:start" | "component:render:static" | "component:render:template" | "component:render:end"
     | "dom:create" | "dom:insert" | "dom:remove" | "dom:update" | "dom:replace" | "dom:clear"

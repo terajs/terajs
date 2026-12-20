@@ -1,5 +1,5 @@
 import type { LoadedRouteBranchEntry, LoadedRouteMatch, Router } from "@terajs/router";
-import { getCurrentContext, onCleanup } from "@terajs/runtime";
+import { getCurrentContext, onCleanup, runWithCurrentContext } from "@terajs/runtime";
 import { unmount } from "./mount.js";
 import {
   bindRouteOutletRenderContext,
@@ -120,6 +120,7 @@ export function RouterView(): Node {
 
   const host = document.createElement("div");
   host.setAttribute("data-tera-router-view", "true");
+  const ownerContext = getCurrentContext();
 
   const targetDepth = context.depth + 1;
   let renderedKey: string | null = null;
@@ -138,7 +139,10 @@ export function RouterView(): Node {
 
     renderedKey = entryKey;
     clearOutletHost(host);
-    host.appendChild(context.controller.renderDepth(loaded, targetDepth, context.outletsUsed));
+    host.appendChild(runWithCurrentContext(
+      ownerContext,
+      () => context.controller.renderDepth(loaded, targetDepth, context.outletsUsed)
+    ));
   };
 
   const loaded = context.controller.getLoaded();

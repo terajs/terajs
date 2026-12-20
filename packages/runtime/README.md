@@ -14,13 +14,56 @@ npm install @terajs/runtime
 
 - component helpers: `component`, `onCleanup`
 - lifecycle hooks: `onMounted`, `onUpdated`, `onUnmounted`
-- context and dependency injection: `createComponentContext`, `provide`, `inject`
+- component scopes and dependency injection: `provide`, `use`, `inject`
 - async data: `createAction`, `createResource`
 - local-first queues: `createMutationQueue`, `createMutationQueueStorage`, `defaultMutationRetryPolicy`
 - local-first storage policy: `createLocalFirstProfile`, `createIndexedDBPersistenceAdapter`, `createOPFSBucket`
 - invalidation and validation: `invalidateResources`, `registerResourceInvalidation`, `createSchemaValidator`
 - server-function transport: `server`, `executeServerFunction`, `setServerFunctionTransport`, `createFetchServerFunctionTransport`
 - primitives: `Portal`, `Suspense`
+
+## Component scopes
+
+Use props for direct parent-to-child input. For state and actions needed by deep descendants,
+provide one component-owned scope and resolve it by the provider component's identity:
+
+```ts
+interface WorkspaceScope {
+  activeStep: Signal<string>;
+  navigate(step: string): void;
+}
+
+const WorkspaceShell = component<WorkspaceProps, WorkspaceScope>(
+  { name: "WorkspaceShell" },
+  (props) => {
+    const activeStep = signal("connect");
+    provide({
+      activeStep,
+      navigate(step) {
+        activeStep.set(step);
+        props.router.navigate(`/workspace/${step}`);
+      }
+    });
+
+    return () => renderWorkspace();
+  }
+);
+
+const WorkspaceAction = component({ name: "WorkspaceAction" }, () => {
+  const workspace = use(WorkspaceShell);
+  return () => renderAction(workspace.activeStep(), workspace.navigate);
+});
+```
+
+Lookup uses the component function identity, not its display name. Nested instances resolve the
+nearest matching provider, sibling roots remain isolated, and duplicate automatic scopes in one
+component fail closed. `use()` throws when the matching ancestor is absent so missing ownership
+cannot silently degrade into partially initialized UI.
+
+For imported `.tera` components whose generated declaration does not yet expose a scope type,
+use the explicit TypeScript form `use<WorkspaceScope>(WorkspaceShell)`. Explicit keyed
+`provide(key, value)` and `inject(key)` remain available for library contexts whose provider is
+not one specific component.
 
 ## Queue-aware action example
 

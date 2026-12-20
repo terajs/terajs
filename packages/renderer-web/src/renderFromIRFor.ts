@@ -328,6 +328,7 @@ function createIRForRowRecord(
   const rowContext = createComponentContext();
 
   if (ownerContext) {
+    rowContext.parent = ownerContext;
     rowContext.errorBoundary = ownerContext.errorBoundary;
     rowContext.route = ownerContext.route;
     rowContext.meta = ownerContext.meta;

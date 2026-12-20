@@ -282,9 +282,47 @@ const App = component({ name: "App" }, () => () => {
 - `onUpdated(fn)`
 - `onUnmounted(fn)`
 
-### 3.3 Context / dependency injection
+### 3.3 Component scopes and dependency injection
 
-Current context APIs are explicit and low-level:
+Use props for direct parent-to-child data. For state and actions shared with deep descendants,
+the owning component can provide one automatic scope and descendants resolve it by component
+identity:
+
+```ts
+interface WorkspaceScope {
+  activeStep: Signal<string>;
+  navigate(step: string): void;
+}
+
+const WorkspaceShell = component<WorkspaceProps, WorkspaceScope>(
+  { name: "WorkspaceShell" },
+  (props) => {
+    const activeStep = signal("connect");
+    provide({
+      activeStep,
+      navigate(step) {
+        activeStep.set(step);
+        props.router.navigate(`/workspace/${step}`);
+      }
+    });
+
+    return () => renderWorkspace();
+  }
+);
+
+const WorkspaceAction = component({ name: "WorkspaceAction" }, () => {
+  const workspace = use(WorkspaceShell);
+  return () => renderAction(workspace.activeStep(), workspace.navigate);
+});
+```
+
+- `provide(value)` registers one automatic scope for the active component instance.
+- `use(ProviderComponent)` resolves the nearest matching ancestor by function identity.
+- `ProvidingComponent<Provided, Props?, Output?>` describes a component with a typed scope.
+- `ProvidedBy<Component>` extracts that scope type.
+- Missing providers and duplicate automatic scopes fail closed.
+
+For library contexts that are not owned by one component identity, use keyed dependency injection:
 
 - `createComponentContext()`
 - `getCurrentContext()`
