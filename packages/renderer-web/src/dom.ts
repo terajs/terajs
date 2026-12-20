@@ -8,6 +8,7 @@
  */
 
 import { emitRendererDebug, rendererDebugEnabled } from "./debug.js";
+import { syncControlValue } from "./formValues.js";
 import { unwrap } from "./unwrap.js"; 
 
 type NodeCleanupEntry = (() => void) | Array<() => void>;
@@ -381,21 +382,20 @@ export function setPropValue(el: Element, name: string, value: any): void {
         }));
     }
 
-    if (v == null) {
+    const present = v != null && v !== false;
+    const serialized = present ? (v === true ? "" : String(v)) : null;
+    if (serialized !== null) {
+        el.setAttribute(name, serialized);
+    } else {
         el.removeAttribute(name);
-        return;
     }
 
-    if (typeof v === "boolean") {
-        if (v) {
-            el.setAttribute(name, "");
-        } else {
-            el.removeAttribute(name);
-        }
-        return;
+    // After an edit, updating an input's reset default no longer updates its live state.
+    if (name === "checked" && el instanceof HTMLInputElement
+        && (el.type === "checkbox" || el.type === "radio") && el.checked !== present) {
+        el.checked = present;
     }
-
-    el.setAttribute(name, String(v));
+    if (name === "value") syncControlValue(el, serialized ?? "");
 }
 
 /**
