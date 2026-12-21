@@ -18,10 +18,23 @@ describe("production bootstrap assets", () => {
     }
   });
 
-  async function buildVersion(version: string): Promise<{
-    bootstrapFile: string;
-    javascript: Map<string, string>;
-  }> {
+  async function createProject(scripts = "") {
+    const root = await mkdtemp(path.join(tmpdir(), "terajs-bootstrap-build-"));
+    projectRoot = root;
+    await mkdir(path.join(root, "src/pages"), { recursive: true });
+    await writeFile(
+      path.join(root, "index.html"),
+      `<!doctype html><html><body><div id="app"></div>${scripts}</body></html>`
+    );
+    await writeFile(
+      path.join(root, "src/pages/index.tera"),
+      "<template><main>Cache-safe bootstrap</main></template>"
+    );
+    process.chdir(root);
+    return root;
+  }
+
+  async function buildVersion(version: string, base = "/") {
     if (!projectRoot) {
       throw new Error("Test project was not initialized.");
     }
@@ -38,8 +51,9 @@ describe("production bootstrap assets", () => {
       }
     };
 
-    await build({
+    const result = await build({
       root: projectRoot,
+      base,
       configFile: false,
       logLevel: "silent",
       resolve: {
@@ -55,10 +69,21 @@ describe("production bootstrap assets", () => {
     });
 
     const html = await readFile(path.join(outDir, "index.html"), "utf8");
-    const bootstrapMatch = html.match(
-      /\bsrc=["'](?:\/|\.\.?\/)?(assets\/terajs-bootstrap-[^"']+\.js)["']/
+    expect(html).not.toContain("virtual:");
+    if (Array.isArray(result) || !("output" in result)) throw new Error("Expected a single Vite build.");
+    const chunks = result.output.filter(output => output.type === "chunk");
+    const bootstrap = chunks.find(chunk => chunk.name === "terajs-bootstrap");
+    if (!bootstrap) throw new Error("Missing production bootstrap chunk.");
+    const bootstrapFile = bootstrap.fileName;
+    expect(bootstrapFile).toMatch(/^assets\/terajs-bootstrap-[^/]+\.js$/);
+    // A generated chunk alone is insufficient: the HTML must actually load it.
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const scripts = Array.from(doc.querySelectorAll('script[type="module"][src]'), tag =>
+      chunks.find(chunk => tag.getAttribute("src") === base + chunk.fileName)
     );
-    expect(bootstrapMatch).not.toBeNull();
+    const bootstrapReferences = scripts.filter(chunk =>
+      chunk?.fileName === bootstrapFile || chunk?.imports.includes(bootstrapFile)
+    ).length;
 
     const assetsDir = path.join(outDir, "assets");
     const javascript = new Map<string, string>();
@@ -71,25 +96,27 @@ describe("production bootstrap assets", () => {
       }
     }
 
-    return {
-      bootstrapFile: bootstrapMatch![1],
-      javascript
-    };
+    return { bootstrapFile, bootstrapReferences, javascript, scripts };
   }
 
-  it("content-hashes bootstrap entries and keeps each rebuild import graph self-contained", async () => {
-    projectRoot = await mkdtemp(path.join(tmpdir(), "terajs-bootstrap-build-"));
-    await mkdir(path.join(projectRoot, "src/pages"), { recursive: true });
-    await writeFile(
-      path.join(projectRoot, "index.html"),
-      "<!doctype html><html><body><div id=\"app\"></div></body></html>"
+  it.each([false, true])("respects helper scripts with a custom entry: %s", async customEntry => {
+    const root = await createProject(
+      '<script type="module" src="/src/helper.ts" data-terajs-ignore-bootstrap="true"></script>' +
+      (customEntry ? '<script type="module" src="/src/main.ts"></script>' : "")
     );
-    await writeFile(
-      path.join(projectRoot, "src/pages/index.tera"),
-      "<template><main>Cache-safe bootstrap</main></template>"
-    );
-    process.chdir(projectRoot);
+    await writeFile(path.join(root, "src/helper.ts"), 'import "./styles.css";');
+    await writeFile(path.join(root, "src/styles.css"), "main { display: block; }");
+    if (customEntry) {
+      await writeFile(path.join(root, "src/main.ts"), "document.title = 'Custom entry';");
+    }
 
+    const output = await buildVersion("helper", "/nested/");
+    expect(output.scripts.some(chunk => chunk?.isEntry && chunk.fileName !== output.bootstrapFile)).toBe(true);
+    expect(output.bootstrapReferences).toBe(customEntry ? 0 : 1);
+  });
+
+  it("content-hashes bootstrap entries and keeps each rebuild import graph self-contained", async () => {
+    await createProject();
     const first = await buildVersion("first");
     const second = await buildVersion("second");
 
@@ -104,6 +131,7 @@ describe("production bootstrap assets", () => {
     expect(second.javascript.get(second.bootstrapFile)).toContain("second");
 
     for (const buildOutput of [first, second]) {
+      expect(buildOutput.bootstrapReferences).toBe(1);
       expect(Array.from(buildOutput.javascript.keys())).not.toContain(
         "assets/terajs-bootstrap.js"
       );

@@ -789,23 +789,12 @@ function terajsPlugin(options: TerajsVitePluginOptions = {}): Plugin {
       server.middlewares.use(createServerFunctionMiddleware(serverFunctionOptions));
     },
 
-    transformIndexHtml(html, context) {
-      if (typeof html !== "string") {
-        return html;
+    // Inspect the original tags before Vite bundles helpers and drops their attributes.
+    transformIndexHtml: {
+      order: "pre",
+      handler(html) {
+        return typeof html === "string" ? injectAppBootstrapScript(html, config?.command) : html;
       }
-
-      const buildBootstrapFile = config?.command === "build"
-        ? Object.values(context.bundle ?? {}).find((output) => {
-          return output.type === "chunk"
-            && stripQueryAndHash(output.facadeModuleId ?? "") === RESOLVED_APP_BOOTSTRAP_VIRTUAL_ID;
-        })?.fileName
-        : undefined;
-
-      return injectAppBootstrapScript(html, {
-        command: config?.command,
-        base: config?.base,
-        buildBootstrapFile
-      });
     },
 
     resolveId(id) {

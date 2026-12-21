@@ -37,6 +37,7 @@ const allowedRootDevDependencies = new Set([
   "@changesets/cli",
   "@types/node",
   "jsdom",
+  "playwright-core", // Headless browser for the external consumer smoke test.
   "typescript",
   "vitest"
 ]);

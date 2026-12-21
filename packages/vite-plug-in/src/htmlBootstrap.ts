@@ -1,17 +1,11 @@
 import {
-  DEV_APP_BOOTSTRAP_MODULE_PATH,
-  toPublicAssetPath
+  APP_BOOTSTRAP_VIRTUAL_ID,
+  DEV_APP_BOOTSTRAP_MODULE_PATH
 } from "./bootstrapEntry.js";
-
-interface InjectAppBootstrapScriptOptions {
-  command?: string;
-  base?: string;
-  buildBootstrapFile?: string;
-}
 
 export function injectAppBootstrapScript(
   html: string,
-  options: InjectAppBootstrapScriptOptions
+  command: "build" | "serve" = "serve"
 ): string {
   const moduleScriptPattern = /<script\b[^>]*type=["']module["'][^>]*>([\s\S]*?)<\/script>/gi;
   let hasAppEntry = false;
@@ -47,15 +41,10 @@ export function injectAppBootstrapScript(
     return html;
   }
 
-  const appEntrySpecifier = options.command === "build"
-    ? options.buildBootstrapFile
-      ? toPublicAssetPath(options.buildBootstrapFile, options.base ?? "/")
-      : null
+  // Let Vite resolve the module and generate base-aware, hashed asset URLs.
+  const appEntrySpecifier = command === "build"
+    ? APP_BOOTSTRAP_VIRTUAL_ID
     : DEV_APP_BOOTSTRAP_MODULE_PATH;
-
-  if (!appEntrySpecifier) {
-    throw new Error("TeraJS bootstrap chunk was not emitted before index.html transformation.");
-  }
 
   const bootstrapTag = `    <script type="module" src="${appEntrySpecifier}"></script>`;
 

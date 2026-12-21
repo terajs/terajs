@@ -6,6 +6,8 @@ The recommended release path is a manually triggered GitHub Actions workflow. Lo
 
 ## One-time setup
 
+For local `npm run rc:check` or `npm run smoke:external`, run `npx playwright-core install --only-shell chromium` after `npm ci`. The smoke test opens the freshly built starter in headless Chromium. On Linux, add `--with-deps` if the browser needs system libraries.
+
 1. Sign in to npm and open the settings for each published `@terajs/*` package.
 2. Add a trusted publisher for GitHub Actions with:
 	- organization or user: `terajs`
@@ -31,7 +33,7 @@ Trusted publishing is configured on npm, not as a GitHub secret. Once it is enab
 	```bash
 	npm run rc:check
 	```
-	- This validates tests, typecheck, docs, and exports.
+	- This validates tests, typecheck, production startup in a fresh consumer app, docs, and exports.
 2. Confirm the pending package plan and update the root changelog entry manually:
 	```bash
 	npm run release:status

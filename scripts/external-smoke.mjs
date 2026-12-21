@@ -263,7 +263,10 @@ async function main() {
       throw new Error("Scaffold build did not emit a Vite manifest file.");
     }
 
-    console.log("[external-smoke] Success: scaffold app built with local package tarballs.");
+    console.log("[external-smoke] Verifying production startup in Chromium...");
+    // Exit the preview process before cleanup so Windows releases Vite's native bindings.
+    await runCommand(process.execPath, [join(__dirname, "verify-consumer-startup.mjs")], { cwd: appRoot });
+    console.log("[external-smoke] Success: scaffold app built and rendered with local package tarballs.");
 
     if (keepArtifacts) {
       console.log(`[external-smoke] Artifacts kept at: ${tempRoot}`);
