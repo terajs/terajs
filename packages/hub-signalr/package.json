@@ -1,6 +1,6 @@
 {
   "name": "@terajs/hub-signalr",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -12,7 +12,7 @@
     }
   },
   "dependencies": {
-    "@terajs/runtime": "^1.2.0",
+    "@terajs/runtime": "^1.2.1",
     "@terajs/shared": "^1.1.2"
   },
   "peerDependencies": {
