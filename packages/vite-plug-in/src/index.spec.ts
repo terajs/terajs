@@ -962,14 +962,15 @@ describe("Terajs Vite Plugin (integration)", () => {
     expect(code).toContain("bootstrapTerajsApp();");
   });
 
-  it("resolves app facade runtime imports to /@fs specifiers in dev mode", () => {
+  it("leaves the app and DevTools package imports to Vite in development", () => {
     const plugin = terajsPlugin();
     const load = requireHook<[string], unknown>(plugin.load);
 
     const code = readGeneratedModuleCode(load("\0virtual:terajs-app"));
 
     expect(typeof code).toBe("string");
-    expect(code).toContain("/@fs/");
+    expect(code).toContain("from '@terajs/app';");
+    expect(code).toContain("import('@terajs/app/devtools')");
     expect(code).not.toContain("prefetchRouteMatch");
     expect(code).toContain("mountDevtoolsOverlay");
     expect(code).not.toContain("autoAttachVsCodeDevtoolsBridge");

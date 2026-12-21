@@ -1,57 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createRequire } from "node:module";
 
 export const APP_FACADE_PACKAGE = "@terajs/app";
 export const APP_DEVTOOLS_SUBPATH = `${APP_FACADE_PACKAGE}/devtools`;
 
-function toViteFsSpecifier(filePath: string): string {
-  const normalized = filePath.replace(/\\/g, "/");
-  return normalized.startsWith("/")
-    ? `/@fs${normalized}`
-    : `/@fs/${normalized}`;
-}
+export function findWorkspaceFacadeEntries(root: string): ReadonlyMap<string, string> | undefined {
+  const source = [
+    path.resolve(root, "packages/terajs/src"),
+    path.resolve(root, "../terajs/src")
+  ].find(dir => fs.existsSync(path.join(dir, "index.ts")));
+  if (!source) return;
 
-function findWorkspaceFacadeDir(): string | null {
-  const candidates = [
-    path.resolve(process.cwd(), "packages", "terajs", "src"),
-    path.resolve(process.cwd(), "..", "terajs", "src")
-  ];
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(path.join(candidate, "index.ts"))) {
-      return candidate;
-    }
-  }
-
-  return null;
-}
-
-export function resolveAppFacadeSpecifier(specifier: string, command?: string): string {
-  if (command === "build") {
-    return specifier;
-  }
-
-  if (specifier !== APP_FACADE_PACKAGE && specifier !== APP_DEVTOOLS_SUBPATH) {
-    return specifier;
-  }
-
-  try {
-    const requireFromCwd = createRequire(path.join(process.cwd(), "package.json"));
-    const resolvedPath = requireFromCwd.resolve(specifier);
-    return toViteFsSpecifier(resolvedPath);
-  } catch {
-    const workspaceDir = findWorkspaceFacadeDir();
-    if (!workspaceDir) {
-      return specifier;
-    }
-
-    const sourceEntry = specifier === APP_DEVTOOLS_SUBPATH
-      ? path.join(workspaceDir, "devtools.ts")
-      : path.join(workspaceDir, "index.ts");
-
-    return fs.existsSync(sourceEntry)
-      ? toViteFsSpecifier(sourceEntry)
-      : specifier;
-  }
+  const entries = new Map([[APP_FACADE_PACKAGE, path.join(source, "index.ts")]]);
+  const devtools = path.join(source, "devtools.ts");
+  if (fs.existsSync(devtools)) entries.set(APP_DEVTOOLS_SUBPATH, devtools);
+  return entries;
 }
