@@ -3,8 +3,8 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "..");
@@ -17,16 +17,6 @@ const createPackage = "create-terajs";
 
 const skipBuild = process.argv.includes("--skip-build");
 const keepArtifacts = process.argv.includes("--keep-artifacts");
-
-function toPosixPath(value) {
-  return value.split("\\").join("/");
-}
-
-function toFileSpecifier(fromDir, targetPath) {
-  const rel = toPosixPath(relative(fromDir, targetPath));
-  const normalized = rel.startsWith(".") ? rel : `./${rel}`;
-  return `file:${normalized}`;
-}
 
 function runCommand(command, args, options = {}) {
   const { cwd = repoRoot, capture = false } = options;
@@ -113,7 +103,7 @@ async function collectTerajsPackages() {
 }
 
 async function packTerajsPackages(packDirectory, packageEntries) {
-  const tarballs = new Map();
+  const tarballUrls = new Map();
 
   for (const pkg of packageEntries) {
     const { stdout } = await runNpm(
@@ -133,13 +123,14 @@ async function packTerajsPackages(packDirectory, packageEntries) {
 
     const tarballPath = join(packDirectory, filename);
     await stat(tarballPath);
-    tarballs.set(pkg.name, tarballPath);
+    // npm can resolve optional peer overrides from a nested dependency directory.
+    tarballUrls.set(pkg.name, pathToFileURL(tarballPath).href);
   }
 
-  return tarballs;
+  return tarballUrls;
 }
 
-function scaffoldPackageArgs(tempRoot, packages, tarballs) {
+function scaffoldPackageArgs(packages, tarballUrls) {
   const byName = new Map(packages.map((pkg) => [pkg.name, pkg]));
   const required = new Set([createPackage, cliPackage]);
 
@@ -157,14 +148,14 @@ function scaffoldPackageArgs(tempRoot, packages, tarballs) {
     }
   }
 
-  return [...required].flatMap((name) => ["--package", toFileSpecifier(tempRoot, tarballs.get(name))]);
+  return [...required].flatMap((name) => ["--package", tarballUrls.get(name)]);
 }
 
-async function rewriteScaffoldPackage(appRoot, tarballs) {
+async function rewriteScaffoldPackage(appRoot, tarballUrls) {
   const packagePath = join(appRoot, "package.json");
   const manifest = JSON.parse(await readFile(packagePath, "utf8"));
 
-  const appFacadeTarball = tarballs.get(appFacadePackage);
+  const appFacadeTarball = tarballUrls.get(appFacadePackage);
 
   if (!appFacadeTarball) {
     throw new Error(`Required tarball for ${appFacadePackage} is missing.`);
@@ -172,7 +163,7 @@ async function rewriteScaffoldPackage(appRoot, tarballs) {
 
   manifest.dependencies = {
     ...(manifest.dependencies ?? {}),
-    [appFacadePackage]: toFileSpecifier(appRoot, appFacadeTarball)
+    [appFacadePackage]: appFacadeTarball
   };
 
   if (manifest.dependencies && typeof manifest.dependencies === "object") {
@@ -190,8 +181,8 @@ async function rewriteScaffoldPackage(appRoot, tarballs) {
     : {};
   manifest.overrides = { ...existingOverrides };
 
-  for (const [name, tarballPath] of tarballs.entries()) {
-    manifest.overrides[name] = toFileSpecifier(appRoot, tarballPath);
+  for (const [name, tarballUrl] of tarballUrls) {
+    manifest.overrides[name] = tarballUrl;
   }
 
   await writeFile(packagePath, `${JSON.stringify(manifest, null, 2)}\n`);
@@ -223,20 +214,20 @@ async function main() {
 
     console.log("[external-smoke] Packing Terajs packages...");
     const packages = await collectTerajsPackages();
-    const tarballs = await packTerajsPackages(tarballsRoot, packages);
+    const tarballUrls = await packTerajsPackages(tarballsRoot, packages);
 
     console.log("[external-smoke] Scaffolding app with public create command...");
     await runNpm([
       "exec",
       "--yes",
-      ...scaffoldPackageArgs(tempRoot, packages, tarballs),
+      ...scaffoldPackageArgs(packages, tarballUrls),
       "--",
       "create-terajs",
       appName
     ], { cwd: tempRoot });
 
     console.log("[external-smoke] Rewriting scaffold dependencies to local tarballs...");
-    await rewriteScaffoldPackage(appRoot, tarballs);
+    await rewriteScaffoldPackage(appRoot, tarballUrls);
 
     console.log("[external-smoke] Installing scaffold dependencies...");
     await runNpm(["install", "--no-audit", "--no-fund", "--prefer-offline"], {
