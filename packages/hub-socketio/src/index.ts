@@ -130,12 +130,8 @@ function normalizeDisconnectReason(reason: unknown): string {
 }
 
 async function loadSocketIOModule(): Promise<SocketIOModuleLike> {
-  const dynamicImport = new Function("specifier", "return import(specifier);") as (
-    specifier: string
-  ) => Promise<unknown>;
-
   try {
-    const module = await dynamicImport("socket.io-client");
+    const module = await import("socket.io-client");
     if (module && typeof module === "object") {
       const namedIo = (module as Record<string, unknown>).io;
       if (typeof namedIo === "function") {
