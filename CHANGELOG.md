@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.1
+
+- Fixed `--hub` starters requesting unpublished adapter versions. SignalR, Socket.IO, and WebSocket starters now use each adapter's own version range.
+- Kept bound checkboxes, radio buttons, text inputs, textareas, and single-select dropdowns in sync after user edits. Dropdowns now apply the selected value when their options become available.
+- Fixed production startup when HTML includes helper scripts marked with `data-terajs-ignore-bootstrap`. Apps with their own entry script still start only once.
+- Fixed browser bundling for the SignalR and Socket.IO adapters. Both can load installed clients on demand or use clients supplied by the app.
+- Shared one development runtime across generated startup code, components, and app imports so server calls and resource updates reach the same app.
+- Fixed hot reload for mounted `.tera` components. Template edits preserve setup state, script edits clean up replaced instances, and same-named components in different files update independently.
+
 ## 1.5.0
 
 - Added component-scoped `provide(value)` and `use(ProviderComponent)` alongside keyed `provide` and `inject`. Consumers resolve the nearest matching ancestor across loops, conditional branches, and route outlets.
