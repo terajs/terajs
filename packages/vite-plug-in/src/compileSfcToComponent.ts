@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   compileScript,
   compileTemplateFromSFC,
@@ -20,6 +21,7 @@ export function compileSfcToComponent(
       : sfc.script?.content ?? "";
 
   const script = compileScript(annotateRuntimeDebugNames(scriptSource));
+  const scriptId = createHash("sha256").update(scriptSource).digest("hex");
   const ir = compileTemplateFromSFC(sfc);
   normalizeBuiltInComponentTags(ir);
   ir.hasAsyncResource = script.hasAsyncResource;
@@ -43,6 +45,7 @@ ${autoImportEntries.map(([name, localName]) => `  ${JSON.stringify(name)}: ${loc
 import { ${[
   "component",
   "applyHMRUpdate",
+  "unregisterHMRComponent",
   "renderIRModuleToFragment",
   "Link",
   "RouterView",
@@ -125,41 +128,59 @@ export let ir = ${JSON.stringify(ir, null, 2)};
 
 export { __ssfc, __ssfc as setup };
 
-const Comp = component(
-  {
-    name: "${name}",
-    meta: ir.meta,
-    ai: ir.ai,
-    route: ir.route
-  },
-  (props) => {
-    const componentProps = normalizeComponentProps(props);
-    const slots = normalizeSlots(props);
-    const emit = () => {};
-    const ctx = __ssfc({ props: componentProps, slots, emit });
-    return () => renderIRModuleToFragment(ir, {
-      ...ctx,
-      props: componentProps,
-      slots,
-      emit,
-      __components: createComponentRegistry(ctx)
-    });
-  }
-);
+function __teraSetup(props) {
+  const componentProps = normalizeComponentProps(props);
+  const slots = normalizeSlots(props);
+  const emit = () => {};
+  const ctx = __ssfc({ props: componentProps, slots, emit });
+  return __teraView(ctx, componentProps, slots, emit);
+}
+
+function __teraView(ctx, componentProps, slots, emit) {
+  const view = () => renderIRModuleToFragment(ir, {
+    ...ctx,
+    props: componentProps,
+    slots,
+    emit,
+    __components: createComponentRegistry(ctx)
+  });
+  if (import.meta.hot) view.__teraBindings = [ctx, componentProps, slots, emit];
+  return view;
+}
+
+const __teraOptions = {
+  name: "${name}",
+  meta: ir.meta,
+  ai: ir.ai,
+  route: ir.route
+};
+if (import.meta.hot) __teraOptions.hmrId = import.meta.url.split(/[?#]/, 1)[0];
+const Comp = (import.meta.hot && import.meta.hot.data.component) || component(__teraOptions, __teraSetup);
 
 if (import.meta.hot) {
+  // Keep the wrapper held by importers, but use the new module's render closure.
+  const data = import.meta.hot.data;
+  data.component = Comp;
+  data.appliedScript ??= "${scriptId}";
+  data.next = { setup: __teraSetup, view: __teraView, script: "${scriptId}" };
+  import.meta.hot.prune(() => {
+    unregisterHMRComponent(__teraOptions.hmrId);
+    delete data.component;
+    delete data.next;
+    delete data.appliedScript;
+  });
 ${style && styleId ? `  import.meta.hot.dispose(() => {
     unregisterStyle(__terajsStyleId);
   });
 
 ` : ""}  import.meta.hot.accept((mod) => {
-${style && styleId ? `    if (typeof mod.__terajsRegisterStyle === "function") {
-      mod.__terajsRegisterStyle();
-    }
-
-` : ""}    const nextSetup = mod.__ssfc ?? null;
-    const nextIR = ir;
-    applyHMRUpdate("${name}", nextSetup, nextIR);
+    if (!mod?.ir) return;
+    const { setup, view, script } = data.next;
+    const refresh = data.appliedScript === script
+      ? current => view(...current.__teraBindings)
+      : undefined;
+    applyHMRUpdate(__teraOptions.hmrId, setup, mod.ir, refresh);
+    data.appliedScript = script;
   });
 }
 

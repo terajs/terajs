@@ -13,11 +13,12 @@
  * that updates automatically when dependencies change.
  */
 
-import { insert, clear } from "./dom.js";
-import type { ComponentContext } from "@terajs/runtime";
+import { insert, clear, remove, addNodeCleanup, disposeNodeTree } from "./dom.js";
+import { clearHotRange, createHotRange } from "./hotRange.js";
+import type { ComponentContext, HMRContext } from "@terajs/runtime";
 import { template, type TemplateFn } from "./template.js";
 import { emitRendererDebug } from "./debug.js";
-import { createRenderContext, renderInContext } from "./renderContext.js";
+import { createRenderContext, disposeRenderContext, renderInContext } from "./renderContext.js";
 
 // AST to JSX adapter
 import { renderAst } from "./astToJsx.js";
@@ -105,7 +106,7 @@ export function renderComponent(
     props?: any,
     options: RenderComponentOptions = {}
 ): RenderResult {
-    const ctx = createRenderContext(component);
+    const ctx: HMRContext = createRenderContext(component);
     options.prepareContext?.(ctx);
 
     emitRendererDebug("component:render:start", () => ({
@@ -115,7 +116,11 @@ export function renderComponent(
     }));
 
     const node = renderInContext(ctx, () => {
-        const output = renderOutput(component, component(props), ctx);
+        const value = component(props);
+        if (process.env.NODE_ENV !== "production" && ctx.hot) {
+            return renderHotOutput(component, value, ctx, ctx.hot);
+        }
+        const output = renderOutput(component, value, ctx);
         if (process.env.NODE_ENV !== "production") {
             attachComponentIdentity(output, ctx);
         }
@@ -129,6 +134,49 @@ export function renderComponent(
     }));
 
     return { node, ctx };
+}
+
+function renderHotOutput(
+    component: FrameworkComponent,
+    initial: ReturnType<FrameworkComponent>,
+    ctx: ComponentContext,
+    hot: NonNullable<HMRContext["hot"]>
+): DocumentFragment {
+    // Template effects belong to this render, not to the longer-lived setup.
+    function stage(value: unknown) {
+        const owner = ctx.disposers;
+        const disposers: ComponentContext["disposers"] = [];
+        ctx.disposers = disposers;
+        try {
+            const node = renderInContext(ctx, () =>
+                renderOutput(component, value as ReturnType<FrameworkComponent>, ctx)
+            );
+            attachComponentIdentity(node, ctx);
+            return { value, node, dispose: () => disposeRenderContext(ctx, disposers) };
+        } finally {
+            ctx.disposers = owner;
+        }
+    }
+
+    let current = stage(initial);
+    const { start, end, fragment } = createHotRange(current.node);
+    addNodeCleanup(start, () => current.dispose());
+    hot.prepare = refresh => {
+        const next = stage(refresh(current.value));
+        return {
+            commit() {
+                current.dispose();
+                clearHotRange(start, end, remove);
+                end.parentNode?.insertBefore(next.node, end);
+                current = next;
+            },
+            discard() {
+                next.dispose();
+                disposeNodeTree(next.node);
+            }
+        };
+    };
+    return fragment;
 }
 
 function renderOutput(

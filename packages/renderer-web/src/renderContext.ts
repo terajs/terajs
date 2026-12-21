@@ -27,13 +27,13 @@ export function renderInContext<T>(ctx: ComponentContext, render: () => T): T {
     }
 }
 
-export function disposeRenderContext(ctx: ComponentContext): void {
-    for (const dispose of ctx.disposers) {
+export function disposeRenderContext(ctx: ComponentContext, disposers = ctx.disposers): void {
+    for (const dispose of disposers) {
         try {
             dispose();
         } catch (error) {
             emitRendererDebug("error:component", () => ({ name: ctx.name, error }));
         }
     }
-    ctx.disposers.length = 0;
+    disposers.length = 0;
 }

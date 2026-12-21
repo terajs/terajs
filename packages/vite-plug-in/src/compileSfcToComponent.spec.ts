@@ -69,7 +69,7 @@ describe("compileSfcToComponent", () => {
     const out = compileSfcToComponent(sfc as any);
 
     expect(compileScript).toHaveBeenCalledWith("export function setup() {}");
-    expect(out).toContain('import { component, applyHMRUpdate, renderIRModuleToFragment, Link, RouterView } from "@terajs/app";');
+    expect(out).toContain('import { component, applyHMRUpdate, unregisterHMRComponent, renderIRModuleToFragment, Link, RouterView } from "@terajs/app";');
     expect(out).toContain("const slots = normalizeSlots(props);");
     expect(out).toContain("__ssfc({ props: componentProps, slots, emit })");
     expect(out).toContain("__components: createComponentRegistry(ctx)");
@@ -79,6 +79,10 @@ describe("compileSfcToComponent", () => {
     expect(out).toContain('"HeroSection": typeof HeroSection !== "undefined" ? HeroSection : undefined');
     expect(out).toContain('...pickBindings(["LocalCard"], ctx)');
     expect(out).toContain("import.meta.hot.accept");
+    expect(out).toContain("import.meta.hot.data.component");
+    expect(out).toContain("setup: __teraSetup, view: __teraView");
+    expect(out).toContain("applyHMRUpdate(__teraOptions.hmrId, setup, mod.ir, refresh)");
+    expect(out).toContain("unregisterHMRComponent(__teraOptions.hmrId)");
   });
 
   it("annotates top-level runtime bindings before compiling the SFC script", () => {
@@ -213,7 +217,7 @@ describe("compileSfcToComponent", () => {
 
     expect(compileStyle).toHaveBeenCalledWith(sfc, "tera-card");
     expect(out).toContain(
-      'import { component, applyHMRUpdate, renderIRModuleToFragment, Link, RouterView, registerStyle, unregisterStyle } from "@terajs/app";'
+      'import { component, applyHMRUpdate, unregisterHMRComponent, renderIRModuleToFragment, Link, RouterView, registerStyle, unregisterStyle } from "@terajs/app";'
     );
     expect(out).toContain('const __terajsStyleId = "tera-style:/components/Styled.tera";');
     expect(out).toContain(".card[data-tera-card] { color: red; }");
@@ -221,6 +225,6 @@ describe("compileSfcToComponent", () => {
     expect(out).toContain("unregisterStyle(__terajsStyleId);");
     expect(out).toContain("registerStyle(__terajsStyleId, __terajsCss);");
     expect(out).toContain("import.meta.hot.dispose");
-    expect(out).toContain("mod.__terajsRegisterStyle");
+    expect(out).not.toContain("mod.__terajsRegisterStyle");
   });
 });

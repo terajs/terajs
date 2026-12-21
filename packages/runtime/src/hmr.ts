@@ -10,8 +10,21 @@
 import { Debug } from "@terajs/shared";
 import type { ComponentContext } from "./component/context.js";
 
+interface PreparedUpdate {
+  commit(): void;
+  discard(): void;
+}
+
+type RefreshOutput = (previous: unknown) => unknown;
+
+/** A renderer may stage new output without exposing its host to the runtime. */
+export interface HMRContext extends ComponentContext {
+  hot?: { prepare?: (refresh: RefreshOutput) => PreparedUpdate };
+}
+
 export interface HMRInstance {
   ctx: ComponentContext;
+  prepare?: (refresh?: RefreshOutput) => PreparedUpdate;
   remount: () => void;
   dispose: () => void;
   updateIR: (nextIR: any) => void;
@@ -39,36 +52,81 @@ export function registerHMRComponent(handle: HMRComponentHandle): void {
   });
 }
 
+function captureScope(ctx: ComponentContext) {
+  const { frame, providedScope, provides, mounted, updated, unmounted, disposers } = ctx;
+  return { frame, providedScope, provides, mounted, updated, unmounted, disposers };
+}
+
+function runHooks(ctx: ComponentContext, hooks?: Array<() => void>): void {
+  for (const hook of hooks ?? []) {
+    try {
+      hook();
+    } catch (error) {
+      Debug.emit("error:component", { name: ctx.name, error, during: "hmr" });
+    }
+  }
+}
+
 /** Track a live setup only until its owner disposes it. */
 export function trackHMRInstance(
   handle: HMRComponentHandle,
-  ctx: ComponentContext,
-  runSetup: (context: ComponentContext, setup: ReturnType<HMRComponentHandle["getSetup"]>) => void
+  ctx: HMRContext,
+  runSetup: (context: ComponentContext, setup: ReturnType<HMRComponentHandle["getSetup"]>) => unknown,
+  hmrId?: string
 ): void {
+  if (hmrId) ctx.hot = {};
+
   const instance: HMRInstance = {
     ctx,
     updateIR: handle.setIR,
     dispose() {
-      for (const dispose of ctx.disposers) dispose();
+      runHooks(ctx, ctx.disposers);
       ctx.disposers.length = 0;
     },
     remount() {
-      const { frame, providedScope, provides, mounted, updated, unmounted } = ctx;
-      ctx.providedScope = undefined;
-      ctx.provides = undefined;
-      ctx.mounted = [];
-      ctx.updated = [];
-      ctx.unmounted = [];
-      try {
-        runSetup(ctx, handle.getSetup());
-      } catch (error) {
-        Object.assign(ctx, { frame, providedScope, provides, mounted, updated, unmounted });
-        throw error;
-      } finally {
-        attach();
-      }
-    }
+      prepare().commit();
+    },
+    prepare
   };
+
+  // Keep context identity for children and the renderer, but don't release the
+  // working scope until every live copy has successfully rendered the edit.
+  function prepare(refresh?: RefreshOutput): PreparedUpdate {
+    if (refresh && ctx.hot?.prepare) return ctx.hot.prepare(refresh);
+
+    const previous = captureScope(ctx);
+    ctx.providedScope = undefined;
+    ctx.provides = undefined;
+    ctx.mounted = [];
+    ctx.updated = [];
+    ctx.unmounted = [];
+    ctx.disposers = [];
+    try {
+      const output = runSetup(ctx, handle.getSetup());
+      const render = ctx.hot?.prepare?.(() => output);
+      const next = captureScope(ctx);
+      return {
+        commit() {
+          if (render) runHooks(ctx, previous.unmounted);
+          instance.dispose();
+          Object.assign(ctx, next);
+          attach();
+          render?.commit();
+          if (render) runHooks(ctx, next.mounted);
+        },
+        discard() {
+          runHooks(ctx, next.disposers);
+          render?.discard();
+        }
+      };
+    } catch (error) {
+      runHooks(ctx, ctx.disposers);
+      throw error;
+    } finally {
+      Object.assign(ctx, previous);
+    }
+  }
+
   function attach(): void {
     handle.instances.add(instance);
     ctx.disposers.push(() => handle.instances.delete(instance));
@@ -93,12 +151,13 @@ export function unregisterHMRComponent(name: string): void {
  *
  * - If `nextSetup` is provided, the component's setup function is replaced.
  * - If `nextIR` is provided, the component's IR is replaced.
- * - All live instances are disposed and remounted with the new code.
+ * - A compatible output refresh can reuse setup state in mounted renderers.
  */
 export function applyHMRUpdate(
   name: string,
   nextSetup: ((props: any) => any) | null,
-  nextIR: any | null
+  nextIR: any | null,
+  refresh?: RefreshOutput
 ): void {
   const handle = registry.get(name);
   if (!handle) {
@@ -129,31 +188,35 @@ export function applyHMRUpdate(
     Debug.emit("hmr:update:ir", { name });
   }
 
-  // Remount can replace the instance's children and re-register itself.
-  for (const instance of Array.from(handle.instances)) {
-    if (!handle.instances.has(instance)) continue;
-    Debug.emit("hmr:update:instance", {
-      name,
-      instance: instance.ctx.instance
-    });
-
-    try {
-      instance.dispose();
-      if (nextIR !== null) instance.updateIR(nextIR);
-      instance.remount();
-    } catch (err) {
-      // Roll back on failure
-      handle.setSetup(prevSetup);
-      handle.setIR(prevIR);
-
-      Debug.emit("error:component", {
+  const pending = new Map<HMRInstance, PreparedUpdate>();
+  try {
+    for (const instance of Array.from(handle.instances)) {
+      if (!handle.instances.has(instance)) continue;
+      Debug.emit("hmr:update:instance", {
         name,
-        error: err,
-        during: "hmr"
+        instance: instance.ctx.instance
       });
-
-      throw err;
+      if (instance.prepare) {
+        pending.set(instance, instance.prepare(refresh));
+      } else {
+        // Existing handles registered by consumers use the original contract.
+        instance.dispose();
+        if (nextIR !== null) instance.updateIR(nextIR);
+        instance.remount();
+      }
     }
+  } catch (error) {
+    handle.setSetup(prevSetup);
+    handle.setIR(prevIR);
+    for (const update of pending.values()) update.discard();
+    Debug.emit("error:component", { name, error, during: "hmr" });
+    throw error;
+  }
+
+  // A parent update can already have removed the previous child instance.
+  for (const [instance, update] of pending) {
+    if (handle.instances.has(instance)) update.commit();
+    else update.discard();
   }
 
   Debug.emit("hmr:update:component", {
