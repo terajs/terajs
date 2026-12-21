@@ -14,7 +14,7 @@ import {
 import {
   APP_DEVTOOLS_SUBPATH,
   APP_FACADE_PACKAGE,
-  resolveAppFacadeSpecifier
+  findWorkspaceFacadeEntries
 } from "./appFacade.js";
 import {
   APP_BOOTSTRAP_VIRTUAL_ID,
@@ -41,7 +41,7 @@ import {
   triggerFullReload
 } from "./devServerInvalidation.js";
 import { createVirtualErrorModule } from "./virtualErrorModule.js";
-import type { ModuleNode, Plugin } from "vite";
+import type { ModuleNode, Plugin, ResolvedConfig } from "vite";
 import { parseSFC } from "@terajs/sfc";
 import { Debug } from "@terajs/shared";
 import {
@@ -55,7 +55,6 @@ const ROUTES_VIRTUAL_ID = "virtual:terajs-routes";
 const RESOLVED_ROUTES_VIRTUAL_ID = `\0${ROUTES_VIRTUAL_ID}`;
 const APP_VIRTUAL_ID = "virtual:terajs-app";
 const RESOLVED_APP_VIRTUAL_ID = `\0${APP_VIRTUAL_ID}`;
-const DEV_APP_MODULE_PATH = `/@id/__x00__${APP_VIRTUAL_ID}`;
 const DEFAULT_SERVER_FUNCTION_ENDPOINT = "/_terajs/server";
 
 export interface TerajsVitePluginOptions {
@@ -109,13 +108,6 @@ function createSourcemapFreeModule(code: string): { code: string; map: { mapping
 function toProjectImportPath(filePath: string): string {
   const relativePath = normalizePath(path.relative(process.cwd(), filePath));
   return relativePath.startsWith("/") ? relativePath : `/${relativePath}`;
-}
-
-function toViteFsSpecifier(filePath: string): string {
-  const normalized = normalizePath(filePath);
-  return normalized.startsWith("/")
-    ? `/@fs${normalized}`
-    : `/@fs/${normalized}`;
 }
 
 function readTeraFilesRecursively(dir: string): string[] {
@@ -342,12 +334,9 @@ function terajsPlugin(options: TerajsVitePluginOptions = {}): Plugin {
     ? false
     : options.serverFunctions ?? {};
 
-  let config: any;
+  let config: ResolvedConfig | undefined;
   let manifest: Record<string, any> | undefined;
-
-  function resolveRuntimeSpecifier(specifier: string): string {
-    return resolveAppFacadeSpecifier(specifier, config?.command);
-  }
+  let workspaceFacade: ReadonlyMap<string, string> | undefined;
 
   function generateRoutesModule() {
     const routeFiles = Array.from(new Set([
@@ -491,7 +480,7 @@ function terajsPlugin(options: TerajsVitePluginOptions = {}): Plugin {
         `    return;`,
         `  }`,
         `  try {`,
-        `    const { mountDevtoolsOverlay } = await import('${resolveRuntimeSpecifier(APP_DEVTOOLS_SUBPATH)}');`,
+        `    const { mountDevtoolsOverlay } = await import('${APP_DEVTOOLS_SUBPATH}');`,
         `    const existingDevtoolsHost = document.getElementById('terajs-overlay-container');`,
         `    if (globalThis.__TERAJS_DEVTOOLS_MOUNTED__ && !existingDevtoolsHost) {`,
         `      globalThis.__TERAJS_DEVTOOLS_MOUNTED__ = false;`,
@@ -522,12 +511,10 @@ function terajsPlugin(options: TerajsVitePluginOptions = {}): Plugin {
       ]
       : [];
 
-    const runtimeSpecifier = resolveRuntimeSpecifier(APP_FACADE_PACKAGE);
-
     return [
-      `import { createBrowserHistory, createRouter } from '${runtimeSpecifier}';`,
-      `import { createRouteView, mount } from '${runtimeSpecifier}';`,
-      `import { component, invalidateResources, onCleanup, onMounted, setServerFunctionTransport } from '${runtimeSpecifier}';`,
+      `import { createBrowserHistory, createRouter } from '${APP_FACADE_PACKAGE}';`,
+      `import { createRouteView, mount } from '${APP_FACADE_PACKAGE}';`,
+      `import { component, invalidateResources, onCleanup, onMounted, setServerFunctionTransport } from '${APP_FACADE_PACKAGE}';`,
       `import { routes } from '${ROUTES_VIRTUAL_ID}';`,
       ...middlewareImports,
       ...hubImports,
@@ -736,6 +723,9 @@ function terajsPlugin(options: TerajsVitePluginOptions = {}): Plugin {
 
     configResolved(resolvedConfig) {
       config = resolvedConfig;
+      workspaceFacade = config.command === "serve"
+        ? findWorkspaceFacadeEntries(config.root ?? process.cwd())
+        : undefined;
     },
 
     buildStart() {
@@ -789,31 +779,25 @@ function terajsPlugin(options: TerajsVitePluginOptions = {}): Plugin {
       server.middlewares.use(createServerFunctionMiddleware(serverFunctionOptions));
     },
 
-    transformIndexHtml(html, context) {
-      if (typeof html !== "string") {
-        return html;
+    // Inspect the original tags before Vite bundles helpers and drops their attributes.
+    transformIndexHtml: {
+      order: "pre",
+      handler(html) {
+        return typeof html === "string" ? injectAppBootstrapScript(html, config?.command) : html;
       }
-
-      const buildBootstrapFile = config?.command === "build"
-        ? Object.values(context.bundle ?? {}).find((output) => {
-          return output.type === "chunk"
-            && stripQueryAndHash(output.facadeModuleId ?? "") === RESOLVED_APP_BOOTSTRAP_VIRTUAL_ID;
-        })?.fileName
-        : undefined;
-
-      return injectAppBootstrapScript(html, {
-        command: config?.command,
-        base: config?.base,
-        buildBootstrapFile
-      });
     },
 
-    resolveId(id) {
+    resolveId(id, importer, options) {
       if (id === AUTO_IMPORT_VIRTUAL_ID) return RESOLVED_AUTO_IMPORT_VIRTUAL_ID;
       if (id === ROUTES_VIRTUAL_ID) return RESOLVED_ROUTES_VIRTUAL_ID;
       if (id === APP_VIRTUAL_ID) return RESOLVED_APP_VIRTUAL_ID;
       if (id === APP_BOOTSTRAP_VIRTUAL_ID) return RESOLVED_APP_BOOTSTRAP_VIRTUAL_ID;
-      return null;
+
+      // Avoid a second runtime: let Vite resolve the same package for startup and pages.
+      const fallback = workspaceFacade?.get(id);
+      if (!fallback) return null;
+      return this.resolve(id, importer, { ...options, skipSelf: true })
+        .then(resolved => resolved ?? normalizePath(fallback));
     },
 
     load(id) {

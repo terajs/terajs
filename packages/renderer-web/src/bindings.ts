@@ -24,6 +24,7 @@ import {
     removeEvent,
 } from "./dom.js";
 import { emitRendererDebug, rendererDebugEnabled } from "./debug.js";
+import { watchSelectOptions } from "./formValues.js";
 
 type DirectSubscriber = ReactiveEffect & {
     active: boolean;
@@ -145,6 +146,13 @@ export function bindDirectPropSource(
     }
 
     subscribePropSource(el, name, source);
+    if (name === "value") watchBoundOptions(el);
+}
+
+function watchBoundOptions(el: Element): void {
+    if (el instanceof HTMLSelectElement && !el.multiple) {
+        addNodeCleanup(el, watchSelectOptions(el));
+    }
 }
 
 /**
@@ -181,6 +189,7 @@ export function bindProp(
 
         setPropValue(el, name, value);
     });
+    if (name === "value") watchBoundOptions(el);
 }
 
 /**

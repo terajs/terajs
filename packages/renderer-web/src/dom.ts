@@ -8,6 +8,8 @@
  */
 
 import { emitRendererDebug, rendererDebugEnabled } from "./debug.js";
+import { syncControlValue } from "./formValues.js";
+import { clearHotRange, hotRangeEnd, moveHotRange } from "./hotRange.js";
 import { unwrap } from "./unwrap.js"; 
 
 type NodeCleanupEntry = (() => void) | Array<() => void>;
@@ -185,13 +187,7 @@ function disposeNode(node: Node): void {
 }
 
 export function disposeNodeTree(node: Node): void {
-    let child = node.firstChild;
-    while (child) {
-        const next = child.nextSibling;
-        disposeNodeTree(child);
-        child = next;
-    }
-
+    disposeNodeChildren(node);
     disposeNode(node);
 }
 
@@ -200,7 +196,9 @@ export function disposeNodeChildren(node: Node): void {
     while (child) {
         const next = child.nextSibling;
         disposeNodeTree(child);
-        child = next;
+        // A structural anchor can remove its own branch during cleanup.
+        // In that case the saved sibling no longer leads to the remaining nodes.
+        child = next && next.parentNode !== node ? child.nextSibling : next;
     }
 }
 
@@ -295,6 +293,10 @@ export function createFragment(): DocumentFragment {
  * Insert a child node into a parent before an optional anchor.
  */
 export function insert(parent: Node, child: Node, anchor: Node | null = null): void {
+    if (process.env.NODE_ENV !== "production") {
+        const end = hotRangeEnd(child);
+        if (end) return moveHotRange(parent, child, end, anchor);
+    }
     if (child.parentNode === parent) {
         if (anchor === null && parent.lastChild === child) {
             return;
@@ -321,6 +323,14 @@ export function insert(parent: Node, child: Node, anchor: Node | null = null): v
  */
 export function remove(node: Node): void {
     const parent = node.parentNode;
+
+    if (process.env.NODE_ENV !== "production" && parent) {
+        const end = hotRangeEnd(node);
+        if (end) {
+            clearHotRange(node, end, remove);
+            remove(end);
+        }
+    }
 
     if (rendererDebugEnabled) {
         emitRendererDebug("dom:remove", () => ({
@@ -381,21 +391,20 @@ export function setPropValue(el: Element, name: string, value: any): void {
         }));
     }
 
-    if (v == null) {
+    const present = v != null && v !== false;
+    const serialized = present ? (v === true ? "" : String(v)) : null;
+    if (serialized !== null) {
+        el.setAttribute(name, serialized);
+    } else {
         el.removeAttribute(name);
-        return;
     }
 
-    if (typeof v === "boolean") {
-        if (v) {
-            el.setAttribute(name, "");
-        } else {
-            el.removeAttribute(name);
-        }
-        return;
+    // After an edit, updating an input's reset default no longer updates its live state.
+    if (name === "checked" && el instanceof HTMLInputElement
+        && (el.type === "checkbox" || el.type === "radio") && el.checked !== present) {
+        el.checked = present;
     }
-
-    el.setAttribute(name, String(v));
+    if (name === "value") syncControlValue(el, serialized ?? "");
 }
 
 /**

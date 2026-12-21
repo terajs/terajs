@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { mkdtemp, readFile, stat } from "node:fs/promises";
+import { beforeEach, describe, expect, it } from "vitest";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { scaffoldProject } from "../src/scaffold";
@@ -35,13 +35,16 @@ describe("cli scaffoldProject", () => {
   const originalCwd = process.cwd();
   let tempRoot = "";
 
-  afterEach(async () => {
-    process.chdir(originalCwd);
+  beforeEach(async () => {
+    tempRoot = await mkdtemp(join(tmpdir(), "terajs-cli-scaffold-"));
+    process.chdir(tempRoot);
+    return async () => {
+      process.chdir(originalCwd);
+      await rm(tempRoot, { recursive: true, force: true });
+    };
   });
 
   it("creates a runnable starter project layout", async () => {
-    tempRoot = await mkdtemp(join(tmpdir(), "terajs-cli-scaffold-"));
-    process.chdir(tempRoot);
     const { framework, vite } = await readScaffoldVersions(originalCwd);
 
     await scaffoldProject("demo-app");
@@ -55,7 +58,8 @@ describe("cli scaffoldProject", () => {
 
     expect(packageJson.scripts.dev).toBe("vite");
     expect(packageJson.scripts.build).toBe("vite build");
-    expect(packageJson.dependencies["@terajs/app"]).toBe(framework);
+    expect(packageJson.dependencies).toEqual({ "@terajs/app": framework });
+    expect(packageJson).not.toHaveProperty("overrides");
     expect(packageJson.devDependencies["vite"]).toBe(vite);
 
     const config = await readText(join(appRoot, "terajs.config.cjs"));
@@ -126,28 +130,35 @@ describe("cli scaffoldProject", () => {
     expect(shellLogo.byteLength).toBeGreaterThan(0);
   });
 
-  it("can preconfigure socket.io hub scaffolding", async () => {
-    tempRoot = await mkdtemp(join(tmpdir(), "terajs-cli-scaffold-"));
-    process.chdir(tempRoot);
-    const { framework } = await readScaffoldVersions(originalCwd);
-
-    await scaffoldProject("socket-app", {
+  it.each([
+    {
+      hub: "signalr",
+      dependencies: { "@terajs/hub-signalr": "^1.1.0", "@microsoft/signalr": "^8.0.0" }
+    },
+    {
       hub: "socket.io",
-      hubUrl: "https://api.example.com/socket-hub"
-    });
+      dependencies: { "@terajs/hub-socketio": "^1.0.5", "socket.io-client": "^4.8.1" }
+    },
+    {
+      hub: "websockets",
+      dependencies: { "@terajs/hub-websockets": "^1.0.5" }
+    }
+  ] as const)("scaffolds only the $hub adapter and its required client", async ({ hub, dependencies }) => {
+    const { framework, vite } = await readScaffoldVersions(originalCwd);
+    const hubUrl = hub === "websockets" ? "wss://api.example.com/socket-hub" : "https://api.example.com/socket-hub";
+
+    await scaffoldProject("socket-app", { hub, hubUrl });
 
     const appRoot = join(tempRoot, "socket-app");
-    const packageJson = JSON.parse(await readText(join(appRoot, "package.json"))) as {
-      dependencies: Record<string, string>;
-    };
+    const packageJson = JSON.parse(await readText(join(appRoot, "package.json")));
 
-    expect(packageJson.dependencies["@terajs/app"]).toBe(framework);
-    expect(packageJson.dependencies["@terajs/hub-socketio"]).toBe(framework);
-    expect(packageJson.dependencies["socket.io-client"]).toBe("^4.8.1");
+    expect(packageJson.dependencies).toEqual({ "@terajs/app": framework, ...dependencies });
+    expect(packageJson.devDependencies).toEqual({ vite });
+    expect(packageJson).not.toHaveProperty("overrides");
 
     const config = await readText(join(appRoot, "terajs.config.cjs"));
     expect(config).toContain("sync:");
-    expect(config).toContain('type: "socket.io"');
-    expect(config).toContain('url: "https://api.example.com/socket-hub"');
+    expect(config).toContain(`type: "${hub}"`);
+    expect(config).toContain(`url: "${hubUrl}"`);
   });
 });

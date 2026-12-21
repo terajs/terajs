@@ -13,6 +13,7 @@
  */
 
 import { unwrap } from "./unwrap.js";
+import { valueNeedsChildren } from "./formValues.js";
 import {
     createElement,
     createText,
@@ -141,7 +142,8 @@ function prepareComponentProps(props: Record<string, any>): Record<string, any> 
 /**
  * Apply JSX props to a DOM element.
  */
-function applyProps(el: Element, props: Record<string, any>) {
+function applyProps(el: Element, props: Record<string, any>): (() => unknown) | undefined {
+    let deferredValue: (() => unknown) | undefined;
     emitRendererDebug("jsx:props", () => ({
         el,
         props
@@ -175,11 +177,17 @@ function applyProps(el: Element, props: Record<string, any>) {
 
         // Dynamic prop (accessor or ref)
         if (typeof value === "function" || (value && (value as any)._sig)) {
-            bindProp(el, key, () => unwrap(value));
+            const readValue = () => unwrap(value);
+            if (key === "value" && valueNeedsChildren(el)) {
+                deferredValue = readValue;
+            } else {
+                bindProp(el, key, readValue);
+            }
         } else {
             el.setAttribute(key, unwrap(value));
         }
     }
+    return deferredValue;
 }
 
 /**
@@ -247,7 +255,7 @@ function createVNode(type: any, props: any): Node {
         el
     }));
 
-    applyProps(el, props);
+    const deferredValue = applyProps(el, props);
 
     const children = props.children;
 
@@ -266,6 +274,7 @@ function createVNode(type: any, props: any): Node {
         }
     });
 
+    if (deferredValue) bindProp(el, "value", deferredValue);
     return el;
 }
 

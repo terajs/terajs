@@ -18,6 +18,7 @@
  */
 
 import { emitRendererDebug } from "./debug.js";
+import { insert } from "./dom.js";
 
 export interface KeyedItem {
     /** Unique identity for the item. Determines DOM preservation. */
@@ -184,7 +185,7 @@ export function updateKeyedList(
                 key: newItem.key,
                 anchor
             }));
-            parent.insertBefore(newItem.node, anchor);
+            insert(parent, newItem.node, anchor);
         } else {
             seqIdx--;
         }

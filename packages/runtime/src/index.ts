@@ -13,7 +13,7 @@ export type { Disposer } from "./component/context.js";
 // Lifecycle Hooks
 export { onMounted, onUpdated, onUnmounted } from "./component/lifecycle.js";
 export { applyHMRUpdate, registerHMRComponent, unregisterHMRComponent } from "./hmr.js";
-export type { HMRComponentHandle, HMRInstance } from "./hmr.js";
+export type { HMRComponentHandle, HMRContext, HMRInstance } from "./hmr.js";
 
 // Context / Dependency Injection (The "Nerve System")
 export { provide } from "./context/provide.js";

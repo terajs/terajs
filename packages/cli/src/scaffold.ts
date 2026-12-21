@@ -41,7 +41,7 @@ function readScaffoldVersions(): { framework: string; vite: string } {
   }
 }
 
-const { framework: TERAJS_VERSION, vite: VITE_VERSION } = readScaffoldVersions();
+const { framework: APP_VERSION, vite: VITE_VERSION } = readScaffoldVersions();
 const APP_FACADE_PACKAGE = "@terajs/app";
 
 const HUB_DEFAULT_URLS: Record<ScaffoldHubType, string> = {
@@ -50,17 +50,18 @@ const HUB_DEFAULT_URLS: Record<ScaffoldHubType, string> = {
   websockets: "wss://api.example.com/realtime"
 };
 
+// Hub adapters release independently of the app and Vite plugin.
 const HUB_DEPENDENCIES: Record<ScaffoldHubType, Record<string, string>> = {
   signalr: {
-    "@terajs/hub-signalr": TERAJS_VERSION,
+    "@terajs/hub-signalr": "^1.1.0",
     "@microsoft/signalr": "^8.0.0"
   },
   "socket.io": {
-    "@terajs/hub-socketio": TERAJS_VERSION,
+    "@terajs/hub-socketio": "^1.0.5",
     "socket.io-client": "^4.8.1"
   },
   websockets: {
-    "@terajs/hub-websockets": TERAJS_VERSION
+    "@terajs/hub-websockets": "^1.0.5"
   }
 };
 
@@ -87,7 +88,7 @@ function createPackageJson(name: string, hubType?: ScaffoldHubType): string {
       preview: "vite preview"
     },
     dependencies: {
-      [APP_FACADE_PACKAGE]: TERAJS_VERSION,
+      [APP_FACADE_PACKAGE]: APP_VERSION,
       ...(hubType ? HUB_DEPENDENCIES[hubType] : {})
     },
     devDependencies: {

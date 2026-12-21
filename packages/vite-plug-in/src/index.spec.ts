@@ -962,14 +962,15 @@ describe("Terajs Vite Plugin (integration)", () => {
     expect(code).toContain("bootstrapTerajsApp();");
   });
 
-  it("resolves app facade runtime imports to /@fs specifiers in dev mode", () => {
+  it("leaves the app and DevTools package imports to Vite in development", () => {
     const plugin = terajsPlugin();
     const load = requireHook<[string], unknown>(plugin.load);
 
     const code = readGeneratedModuleCode(load("\0virtual:terajs-app"));
 
     expect(typeof code).toBe("string");
-    expect(code).toContain("/@fs/");
+    expect(code).toContain("from '@terajs/app';");
+    expect(code).toContain("import('@terajs/app/devtools')");
     expect(code).not.toContain("prefetchRouteMatch");
     expect(code).toContain("mountDevtoolsOverlay");
     expect(code).not.toContain("autoAttachVsCodeDevtoolsBridge");
@@ -1148,30 +1149,16 @@ describe("Terajs Vite Plugin (integration)", () => {
     expect(html).toContain('src="/@id/__x00__virtual:terajs-bootstrap"');
   });
 
-  it("injects the Rollup-generated bootstrap asset path in build mode", () => {
+  it("hands the bootstrap entry to Vite before it processes HTML module scripts", () => {
     const plugin = terajsPlugin();
     const configResolved = plugin.configResolved as ((config: any) => void);
     const transform = requireIndexHtmlTransform(plugin.transformIndexHtml);
 
+    expect(plugin.transformIndexHtml).toMatchObject({ order: "pre" });
     configResolved({ command: "build", base: "/" });
-    const html = transform(`<!doctype html>
-<html lang="en">
-  <head></head>
-  <body>
-    <div id="app"></div>
-  </body>
-</html>`, {
-      bundle: {
-        "assets/terajs-bootstrap-C4ch3Key.js": {
-          type: "chunk",
-          facadeModuleId: "\0virtual:terajs-bootstrap",
-          fileName: "assets/terajs-bootstrap-C4ch3Key.js"
-        }
-      }
-    });
+    const html = transform('<body><div id="app"></div></body>');
 
-    expect(typeof html).toBe("string");
-    expect(html).toContain('src="/assets/terajs-bootstrap-C4ch3Key.js"');
+    expect(html).toContain('src="virtual:terajs-bootstrap"');
   });
 
   it("lets Rollup content-hash the bootstrap chunk in build mode", () => {
@@ -1211,7 +1198,7 @@ describe("Terajs Vite Plugin (integration)", () => {
 </html>`);
 
     expect(typeof html).toBe("string");
-    expect(html).not.toContain("bootstrapTerajsApp");
+    expect(html).not.toContain("virtual:terajs-bootstrap");
   });
 
   it("passes through non-string html payloads without throwing", () => {

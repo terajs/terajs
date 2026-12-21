@@ -24,6 +24,7 @@ import {
   insert,
   addNodeCleanup,
 } from "./dom.js";
+import { valueNeedsChildren } from "./formValues.js";
 import { renderComponent, type FrameworkComponent } from "./render.js";
 import { withDetachedCurrentEffect } from "@terajs/reactivity";
 import {
@@ -188,7 +189,7 @@ function renderIRElement(node: IRElementNode, ctx: any, isSvg: boolean): Element
   const nextSvg = isSvg || node.tag === "svg";
   const el = createElement(node.tag, nextSvg);
 
-  applyIRProps(el, node.props, ctx);
+  const deferredValue = applyIRProps(el, node.props, ctx);
 
   for (const child of node.children) {
     const dom = renderIRNode(child, ctx, nextSvg);
@@ -197,6 +198,7 @@ function renderIRElement(node: IRElementNode, ctx: any, isSvg: boolean): Element
     }
   }
 
+  if (deferredValue) applyBindProp(el, deferredValue, ctx);
   return el;
 }
 
@@ -278,14 +280,19 @@ function renderIRSlotTemplate(node: IRSlotTemplateNode): Node | null {
   return null;
 }
 
-function applyIRProps(el: Element, props: IRPropNode[], ctx: any): void {
+function applyIRProps(el: Element, props: IRPropNode[], ctx: any): IRPropNode | undefined {
+  let deferredValue: IRPropNode | undefined;
   for (const prop of props) {
     switch (prop.kind) {
       case "static":
         applyStaticProp(el, prop);
         break;
       case "bind":
-        applyBindProp(el, prop, ctx);
+        if (prop.name === "value" && valueNeedsChildren(el)) {
+          deferredValue = prop;
+        } else {
+          applyBindProp(el, prop, ctx);
+        }
         break;
       case "event":
         applyEventProp(el, prop, ctx);
@@ -294,6 +301,7 @@ function applyIRProps(el: Element, props: IRPropNode[], ctx: any): void {
         emitRendererDebug("ir:render:prop:skip", () => prop);
     }
   }
+  return deferredValue;
 }
 
 function applyStaticProp(el: Element, prop: IRPropNode): void {

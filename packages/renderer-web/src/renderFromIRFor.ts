@@ -23,6 +23,7 @@ import {
   remove,
 } from "./dom.js";
 import { emitRendererDebug } from "./debug.js";
+import { hotRangeEnd } from "./hotRange.js";
 import { resolveExpr } from "./renderFromIRExpressions.js";
 import { inheritRouteOutletRenderContext } from "./routeOutletContext.js";
 import { updateKeyedList, type KeyedItem } from "./updateKeyedList.js";
@@ -379,6 +380,10 @@ function normalizeIRForRowNode(node: Node | null): Node | null {
   }
 
   if (node instanceof DocumentFragment) {
+    // A hot component is one keyed item even when its output has many roots.
+    if (process.env.NODE_ENV !== "production" && node.firstChild && hotRangeEnd(node.firstChild) === node.lastChild) {
+      return node.firstChild;
+    }
     if (node.childNodes.length !== 1) {
       return null;
     }

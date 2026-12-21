@@ -55,7 +55,7 @@ export function onCleanup(fn: Disposer): void {
  * in development, registers the component for HMR.
  */
 export function component<P = any, Provided = unknown>(
-  options: { name?: string; meta?: any; ai?: any; route?: any },
+  options: { name?: string; meta?: any; ai?: any; route?: any; hmrId?: string },
   setup: (props: P) => Node | (() => Node)
 ): ProvidingComponent<Provided, P, Node | (() => Node)> {
   const name = options.name ?? "AnonymousComponent";
@@ -65,7 +65,7 @@ export function component<P = any, Provided = unknown>(
   if (process.env.NODE_ENV !== "production") {
     let currentIR: unknown = null;
     hot = {
-      name,
+      name: options.hmrId ?? name,
       getSetup: () => currentSetup,
       getIR: () => currentIR,
       setSetup: (fn) => { currentSetup = fn; },
@@ -104,7 +104,7 @@ export function component<P = any, Provided = unknown>(
     ctx.route = options.route;
     const out = runSetup(ctx, currentSetup, previousContext);
     if (hot) {
-      trackHMRInstance(hot, ctx, runSetup);
+      trackHMRInstance(hot, ctx, runSetup, options.hmrId);
     }
 
     if (!prepared) {

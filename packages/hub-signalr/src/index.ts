@@ -217,12 +217,8 @@ function resolveRetryDelays(policy: HubRetryPolicy): number[] {
 }
 
 async function loadSignalRModule(): Promise<SignalRModuleLike> {
-  const dynamicImport = new Function("specifier", "return import(specifier);") as (
-    specifier: string
-  ) => Promise<unknown>;
-
   try {
-    const module = await dynamicImport("@microsoft/signalr");
+    const module = await import("@microsoft/signalr");
     if (module && typeof module === "object" && "HubConnectionBuilder" in module) {
       return module as SignalRModuleLike;
     }
